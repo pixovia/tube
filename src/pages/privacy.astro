@@ -9,10 +9,47 @@ import PTubeLayout from '../layouts/PTubeLayout.astro';
   breadcrumbs={[{ name: 'Home', path: '/' }, { name: 'Privacy Policy', path: '/privacy' }]}
   extraJsonLd={{ '@type': 'WebPage', name: 'Privacy Policy - PTube' }}
 >
-  <div class="max-w-3xl mx-auto px-4 py-8">
-    <h1 class="text-2xl font-bold text-white mb-4">Privacy Policy</h1>
-    <p class="text-sm text-yt-spec-text-secondary leading-relaxed">
-      PTube respects your privacy. Watch history and content age preferences are stored locally in your browser.
-    </p>
+  <div class="max-w-4xl mx-auto px-4 md:px-8 py-8 space-y-6">
+    <div>
+      <h1 class="text-3xl font-bold text-white mb-2">Privacy Policy</h1>
+      <p class="text-xs text-gray-500">Last updated: December 2026</p>
+    </div>
+
+    <div class="space-y-5 text-sm text-gray-300 leading-relaxed">
+      <section class="bg-[#181818] border border-[#2a2a2a] rounded-2xl p-5 space-y-2">
+        <h2 class="text-base font-semibold text-white">1. Information We Collect</h2>
+        <p class="text-gray-400">
+          When you browse PTube as a guest, we do not require personal details. If you sign in using Pixovia Auth (PAuth), we receive your basic profile information (such as display name, username, and avatar) to support comments, likes, and channel attribution.
+        </p>
+      </section>
+
+      <section class="bg-[#181818] border border-[#2a2a2a] rounded-2xl p-5 space-y-2">
+        <h2 class="text-base font-semibold text-white">2. Local Browser Storage &amp; Cookies</h2>
+        <p class="text-gray-400">
+          PTube stores your watch history, subscriptions, local playlists, search source toggles, and preferred content keywords in your browser's <code class="text-gray-200">localStorage</code>. Your selected content age preference is stored in a cookie (<code class="text-gray-200">ptube_user_age</code>) so pages render with the right filter. You can clear this data at any time from your Profile or browser settings.
+        </p>
+      </section>
+
+      <section class="bg-[#181818] border border-[#2a2a2a] rounded-2xl p-5 space-y-2">
+        <h2 class="text-base font-semibold text-white">3. How We Use Information</h2>
+        <p class="text-gray-400">
+          Information is used strictly to operate PTube features—delivering age-appropriate videos, displaying your saved playlists and subscriptions, powering search and recommendations, and moderating comments and interactions.
+        </p>
+      </section>
+
+      <section class="bg-[#181818] border border-[#2a2a2a] rounded-2xl p-5 space-y-2">
+        <h2 class="text-base font-semibold text-white">4. Data Sharing</h2>
+        <p class="text-gray-400">
+          We do not sell your personal data. Public interactions such as comments and channel uploads are visible to other users according to your account activity.
+        </p>
+      </section>
+
+      <section class="bg-[#181818] border border-[#2a2a2a] rounded-2xl p-5 space-y-2">
+        <h2 class="text-base font-semibold text-white">5. Your Choices</h2>
+        <p class="text-gray-400">
+          You may sign out, update your age setting, or clear your watch history and local preferences at any time from the <a href="/profile" class="text-blue-400 hover:underline">Profile</a> or <a href="/history" class="text-blue-400 hover:underline">History</a> pages.
+        </p>
+      </section>
+    </div>
   </div>
 </PTubeLayout>
