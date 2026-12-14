@@ -1,0 +1,124 @@
+---
+interface Props {
+  searchQuery?: string;
+  currentAge?: number;
+  hideOnMobile?: boolean;
+}
+
+const { searchQuery = '', currentAge = 13, hideOnMobile = false } = Astro.props;
+const ageGroups = [
+  { label: '3+', value: 3 },
+  { label: '9+', value: 9 },
+  { label: '13+', value: 13 },
+  { label: '15+', value: 15 },
+  { label: '18+', value: 18 },
+];
+---
+<nav class={`${hideOnMobile ? 'hidden md:flex' : 'flex'} items-center justify-between px-3 md:px-4 h-14 pt-1 md:pt-0 bg-yt-bg sticky top-0 z-50 border-b border-transparent`}>
+  <!-- Left: Hamburger + Logo -->
+  <div class="flex items-center gap-2 md:gap-4">
+    <button
+      id="ptube-sidebar-toggle"
+      type="button"
+      class="p-2 hover:bg-yt-spec-10-percent-layer rounded-full hidden md:flex text-white cursor-pointer"
+      aria-label="Toggle sidebar"
+    >
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+    </button>
+    <a href="/" class="flex items-center gap-2 shrink-0">
+      <img src="/favicon.svg" alt="PTube Logo" class="w-8 h-8 object-contain" />
+      <span class="text-white font-bold text-xl tracking-tight">PTube</span>
+    </a>
+  </div>
+
+  <!-- Center: Search bar (desktop) -->
+  <div class="hidden md:flex items-center flex-1 max-w-[620px] mx-6">
+    <form action="/results" method="GET" class="flex w-full items-center">
+      <div class="flex w-full bg-[#121212] border border-[#303030] rounded-l-full px-4 py-2 focus-within:border-blue-500 transition-all">
+        <input
+          type="text"
+          name="search_query"
+          placeholder="Search"
+          value={searchQuery}
+          class="bg-transparent outline-none w-full text-white placeholder-gray-400 text-sm"
+        />
+      </div>
+      <button type="submit" class="bg-[#222222] border border-l-0 border-[#303030] px-5 py-2 rounded-r-full hover:bg-[#303030] text-gray-300 cursor-pointer" aria-label="Search">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+      </button>
+    </form>
+  </div>
+
+  <!-- Right: Mobile search, Upload, Account -->
+  <div class="flex items-center gap-1 md:gap-2">
+    <button
+      id="ptube-mobile-search-btn"
+      type="button"
+      class="md:hidden p-2 hover:bg-yt-spec-10-percent-layer rounded-full text-white cursor-pointer"
+      aria-label="Search"
+    >
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+    </button>
+
+    <a href="/upload" class="p-2 hover:bg-yt-spec-10-percent-layer rounded-full text-white" aria-label="Upload Video" title="Upload">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg>
+    </a>
+
+    <div class="relative" id="ptube-account-wrap">
+      <button
+        id="ptube-account-btn"
+        type="button"
+        class="p-1 hover:bg-yt-spec-10-percent-layer rounded-full cursor-pointer"
+        aria-label="Account"
+      >
+        <div id="ptube-avatar-box" class="bg-blue-600 text-white w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        </div>
+      </button>
+
+      <div id="ptube-account-menu" class="hidden absolute right-0 top-11 w-64 bg-[#282828] rounded-xl shadow-2xl border border-[#383838] py-2 z-50 overflow-hidden">
+        <div id="ptube-user-info" class="px-4 py-2 border-b border-[#383838] text-xs text-gray-300">
+          Guest Mode
+        </div>
+        <a href="/profile" class="block px-4 py-2 text-sm text-white hover:bg-[#383838]">Profile &amp; Settings</a>
+        <a href="/history" class="block px-4 py-2 text-sm text-white hover:bg-[#383838]">Watch History</a>
+        <div class="px-4 py-2 border-t border-[#383838]">
+          <div class="text-[11px] text-gray-400 uppercase font-bold mb-1.5">Content Age</div>
+          <div class="flex gap-1.5">
+            {ageGroups.map((g) => (
+              <button
+                type="button"
+                data-age-btn={g.value}
+                class={`flex-1 py-1 rounded text-xs font-bold cursor-pointer ${currentAge === g.value ? 'bg-white text-black' : 'bg-[#1a1a1a] text-gray-300 hover:bg-[#383838]'}`}
+              >
+                {g.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <button id="ptube-auth-action" type="button" class="w-full text-left px-4 py-2 text-sm text-blue-400 hover:bg-[#383838] border-t border-[#383838] cursor-pointer">
+          Sign in with Google
+        </button>
+      </div>
+    </div>
+  </div>
+</nav>
+
+<!-- Mobile Search Overlay -->
+<div id="ptube-mobile-search-bar" class="hidden fixed inset-x-0 top-0 h-14 bg-yt-bg z-50 px-3 flex items-center gap-2 border-b border-[#303030]">
+  <button id="ptube-mobile-search-close" type="button" class="p-2 text-white hover:bg-yt-spec-10-percent-layer rounded-full cursor-pointer" aria-label="Close search">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+  </button>
+  <form action="/results" method="GET" class="flex-1 flex items-center">
+    <input
+      type="text"
+      name="search_query"
+      value={searchQuery}
+      placeholder="Search PTube..."
+      class="flex-1 bg-[#121212] border border-[#303030] rounded-l-full px-4 py-1.5 text-sm text-white outline-none"
+    />
+    <button type="submit" class="bg-[#222222] border border-l-0 border-[#303030] px-4 py-1.5 rounded-r-full text-gray-300">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+    </button>
+  </form>
+</div>

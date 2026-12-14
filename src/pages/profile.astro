@@ -1,0 +1,351 @@
+---
+import PTubeLayout from '../layouts/PTubeLayout.astro';
+import { getAgeFromRequest } from '../lib/ptubeServer';
+
+const currentAge = getAgeFromRequest(Astro.request);
+---
+<PTubeLayout title="Profile - PTube" description="Manage your PTube profile, content age group, playlists, and subscriptions.">
+  <div id="ptube-profile-root">
+    <!-- SSR Initial Guest View (upgraded immediately on client if signed in) -->
+    <div class="max-w-lg mx-auto px-4 py-8 flex flex-col gap-6">
+      <div class="flex flex-col items-center gap-4 p-6 bg-[#1a1a1a] rounded-2xl border border-[#2a2a2a] text-center">
+        <div class="text-5xl">🎬</div>
+        <h1 class="text-2xl font-bold text-white">Sign in to PTube</h1>
+        <p class="text-gray-400 text-sm">Sign in to access your profile, subscriptions, and more.</p>
+        <button
+          id="ptube-guest-signin-btn"
+          type="button"
+          class="flex items-center gap-3 bg-white text-gray-800 font-semibold px-6 py-3 rounded-full hover:bg-gray-100 transition-colors cursor-pointer"
+        >
+          <span>Continue with PAuth</span>
+        </button>
+      </div>
+
+      <div class="p-5 bg-[#1a1a1a] rounded-2xl border border-[#2a2a2a]">
+        <div class="flex items-center gap-2 mb-1">
+          <span class="text-lg">📆</span>
+          <h2 class="text-white font-semibold text-base">Content Age Group</h2>
+        </div>
+        <p class="text-gray-400 text-xs mb-4">Choose what kind of content you want to see. Saved locally on this device.</p>
+        <div class="grid grid-cols-3 sm:grid-cols-5 gap-2">
+          {[
+            { label: '3+', value: 3, desc: 'Kids content' },
+            { label: '9+', value: 9, desc: 'Pre-teen' },
+            { label: '13+', value: 13, desc: 'Safe for all ages' },
+            { label: '15+', value: 15, desc: 'Teen content' },
+            { label: '18+', value: 18, desc: 'Mature content' },
+          ].map((g) => (
+            <button
+              type="button"
+              data-profile-age={g.value}
+              class={`p-3 rounded-xl border-2 transition-all text-left cursor-pointer ${
+                currentAge === g.value
+                  ? 'border-blue-500 bg-blue-500/10 shadow-lg shadow-blue-500/10'
+                  : 'border-[#383838] bg-[#111] hover:border-[#555] hover:bg-[#222]'
+              }`}
+            >
+              <div class="text-white font-bold text-lg">{g.label}</div>
+              <div class="text-gray-400 text-[10px] mt-0.5 leading-tight">{g.desc}</div>
+            </button>
+          ))}
+        </div>
+        <p class="text-xs text-green-400 mt-3 flex items-center gap-1">
+          <span>✓</span> Currently set to <strong id="ptube-age-label">{currentAge}+</strong>
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    import { getPTubeAuthClient, signInWithPAuth } from '../lib/supabaseClient';
+
+    const AGE_GROUPS = [
+      { label: '3+', value: 3, desc: 'Kids content' },
+      { label: '9+', value: 9, desc: 'Pre-teen' },
+      { label: '13+', value: 13, desc: 'Safe for all ages' },
+      { label: '15+', value: 15, desc: 'Teen content' },
+      { label: '18+', value: 18, desc: 'Mature content' },
+    ];
+
+    const root = document.getElementById('ptube-profile-root');
+    const sb = getPTubeAuthClient();
+
+    function getSavedAge(): number {
+      const local = parseInt(localStorage.getItem('ptube_user_age') || '', 10);
+      if ([3, 9, 13, 15, 18].includes(local)) return local;
+      const match = document.cookie.match(/(?:^|;\s*)ptube_user_age=(\d+)/);
+      const cookieVal = match ? parseInt(match[1], 10) : 13;
+      return [3, 9, 13, 15, 18].includes(cookieVal) ? cookieVal : 13;
+    }
+
+    function setAge(val: number) {
+      localStorage.setItem('ptube_user_age', String(val));
+      document.cookie = `ptube_user_age=${val}; Path=/; Max-Age=31536000; SameSite=Lax`;
+      window.location.reload();
+    }
+
+    function bindAgeButtons() {
+      document.querySelectorAll('[data-profile-age]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const v = parseInt((btn as HTMLElement).getAttribute('data-profile-age') || '13', 10);
+          setAge(v);
+        });
+      });
+    }
+
+    function escapeHtml(str: string): string {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function renderSignedIn(user: any) {
+      if (!root) return;
+      const savedAge = getSavedAge();
+      const avatar = user?.user_metadata?.avatar_url || user?.user_metadata?.picture || '';
+      const userName = user?.user_metadata?.full_name || user?.user_metadata?.name || user?.email || 'Pixovia User';
+      const initial = (userName[0] || 'P').toUpperCase();
+
+      let subs: string[] = [];
+      let subMeta: Record<string, any> = {};
+      let watchLaterCount = 0;
+      let playlistsCount = 2; // Liked videos + Watch later
+      let searchSources = { youtube: true, tmdb: true, learn: true };
+      try {
+        const prefs = JSON.parse(localStorage.getItem('ptube_user_prefs') || '{}');
+        if (Array.isArray(prefs.subscribedChannels)) subs = prefs.subscribedChannels;
+        if (prefs.subscribedChannelMeta) subMeta = prefs.subscribedChannelMeta;
+        if (prefs.searchSources && typeof prefs.searchSources === 'object') {
+          searchSources = {
+            youtube: prefs.searchSources.youtube !== false,
+            tmdb: prefs.searchSources.tmdb !== false,
+            learn: prefs.searchSources.learn !== false,
+          };
+        }
+        const locals = Array.isArray(prefs.localPlaylists) ? prefs.localPlaylists : [];
+        const wl = locals.find((p: any) => p.id === 'watch_later');
+        watchLaterCount = Array.isArray(wl?.videoIds)
+          ? wl.videoIds.length
+          : Array.isArray(wl?.items)
+            ? wl.items.length
+            : 0;
+        const customLocals = locals.filter((p: any) => p.id !== 'watch_later');
+        const savedDb = Array.isArray(prefs.savedDbAlbums) ? prefs.savedDbAlbums : [];
+        playlistsCount = 2 + customLocals.length + savedDb.length;
+      } catch {}
+
+      root.innerHTML = `
+        <div class="max-w-2xl mx-auto px-4 py-8">
+          <div class="flex items-center gap-4 mb-8 p-4 bg-[#1a1a1a] rounded-2xl">
+            ${
+              avatar
+                ? `<img src="${escapeHtml(avatar)}" alt="${escapeHtml(userName)}" class="w-16 h-16 rounded-full object-cover" />`
+                : `<div class="w-16 h-16 rounded-full bg-blue-600 flex items-center justify-center text-white text-2xl font-bold">${escapeHtml(initial)}</div>`
+            }
+            <div>
+              <h1 class="text-xl font-bold text-white">${escapeHtml(userName)}</h1>
+              <p class="text-gray-400 text-sm">${escapeHtml(user.email || '')}</p>
+            </div>
+          </div>
+
+          <div class="mb-8">
+            <h2 class="text-white font-semibold text-lg mb-1">Content Age Group</h2>
+            <p class="text-gray-400 text-sm mb-4">Choose what kind of content you want to see.</p>
+            <div class="grid grid-cols-3 sm:grid-cols-5 gap-3">
+              ${AGE_GROUPS.map(
+                (g) => `
+                <button
+                  type="button"
+                  data-profile-age="${g.value}"
+                  class="p-4 rounded-xl border-2 transition-all text-left cursor-pointer ${
+                    savedAge === g.value
+                      ? 'border-blue-500 bg-blue-500/10'
+                      : 'border-[#383838] bg-[#1a1a1a] hover:border-[#555]'
+                  }"
+                >
+                  <div class="text-white font-bold text-xl">${g.label}</div>
+                  <div class="text-gray-400 text-xs mt-1">${g.desc}</div>
+                </button>
+              `
+              ).join('')}
+            </div>
+            <p class="text-xs text-green-400 mt-3 flex items-center gap-1">
+              <span>✓</span> Currently set to <strong>${savedAge}+</strong>
+            </p>
+          </div>
+
+          <div class="mb-8">
+            <h2 class="text-white font-semibold text-lg mb-1">Search Sources</h2>
+            <p class="text-gray-400 text-sm mb-4">Choose which sources appear in search results. Library is always enabled.</p>
+            <div class="flex flex-col gap-2.5">
+              <div class="flex items-center justify-between p-3.5 bg-[#1a1a1a] rounded-xl border border-[#383838] opacity-85">
+                <div>
+                  <div class="text-white font-medium text-sm">Pixovia Library</div>
+                  <div class="text-gray-400 text-xs">Videos, Shortz, Channels &amp; Playlists</div>
+                </div>
+                <span class="px-2.5 py-1 rounded-full bg-blue-600/20 text-blue-400 text-[11px] font-semibold">Always On</span>
+              </div>
+              ${[
+                { key: 'youtube', label: 'YouTube', desc: 'Long videos from YouTube', enabled: searchSources.youtube },
+                { key: 'tmdb', label: 'TMDB', desc: 'Movies & TV shows metadata', enabled: searchSources.tmdb },
+                { key: 'learn', label: 'Pixovia Learn', desc: 'Educational lectures', enabled: searchSources.learn },
+              ]
+                .map(
+                  (src) => `
+                <label class="flex items-center justify-between p-3.5 bg-[#1a1a1a] hover:bg-[#222] rounded-xl border border-[#383838] cursor-pointer">
+                  <div>
+                    <div class="text-white font-medium text-sm">${src.label}</div>
+                    <div class="text-gray-400 text-xs">${src.desc}</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    data-search-source="${src.key}"
+                    ${src.enabled ? 'checked' : ''}
+                    class="w-4 h-4 accent-blue-500 cursor-pointer"
+                  />
+                </label>
+              `
+                )
+                .join('')}
+            </div>
+          </div>
+
+          <div class="mb-8">
+            <h2 class="text-white font-semibold text-lg mb-1">Library &amp; Playlists</h2>
+            <p class="text-gray-400 text-sm mb-4">View your saved playlists, watch later, liked videos, and uploads.</p>
+            <div class="flex flex-col gap-3">
+              <a href="/playlist" class="flex items-center justify-between p-4 bg-[#1a1a1a] hover:bg-[#272727] rounded-xl border border-[#383838] transition-colors">
+                <div class="flex items-center gap-3.5">
+                  <div class="w-9 h-9 rounded-lg bg-[#272727] flex items-center justify-center text-white shrink-0">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15V6"/><path d="M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z"/><path d="M12 12H3"/><path d="M16 6H3"/><path d="M12 18H3"/></svg>
+                  </div>
+                  <div class="text-white font-medium text-sm sm:text-base">Your Playlists</div>
+                </div>
+                <div class="flex items-center gap-2">
+                  <span class="px-2 py-0.5 rounded-full bg-[#272727] text-xs text-gray-300 font-medium">${playlistsCount}</span>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="text-gray-400"><path d="m9 18 6-6-6-6"/></svg>
+                </div>
+              </a>
+              <a href="/playlist?list=watch_later" class="flex items-center justify-between p-4 bg-[#1a1a1a] hover:bg-[#272727] rounded-xl border border-[#383838] transition-colors">
+                <div class="flex items-center gap-3.5">
+                  <div class="w-9 h-9 rounded-lg bg-[#272727] flex items-center justify-center text-white shrink-0">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                  </div>
+                  <div class="text-white font-medium text-sm sm:text-base">Watch later</div>
+                </div>
+                <div class="flex items-center gap-2">
+                  <span class="px-2 py-0.5 rounded-full bg-[#272727] text-xs text-gray-300 font-medium">${watchLaterCount}</span>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="text-gray-400"><path d="m9 18 6-6-6-6"/></svg>
+                </div>
+              </a>
+              <a href="/playlist?list=liked_videos" class="flex items-center justify-between p-4 bg-[#1a1a1a] hover:bg-[#272727] rounded-xl border border-[#383838] transition-colors">
+                <div class="flex items-center gap-3.5">
+                  <div class="w-9 h-9 rounded-lg bg-[#272727] flex items-center justify-center text-white shrink-0">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>
+                  </div>
+                  <div class="text-white font-medium text-sm sm:text-base">Liked videos</div>
+                </div>
+                <div class="flex items-center gap-2">
+                  <span id="ptube-profile-liked-count" class="px-2 py-0.5 rounded-full bg-[#272727] text-xs text-gray-300 font-medium">0</span>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="text-gray-400"><path d="m9 18 6-6-6-6"/></svg>
+                </div>
+              </a>
+              <a href="/user/${encodeURIComponent(user?.user_metadata?.sub || user?.user_metadata?.pauth_id || user.id)}" class="flex items-center justify-between p-4 bg-[#1a1a1a] hover:bg-[#272727] rounded-xl border border-[#383838] transition-colors">
+                <div class="flex items-center gap-3.5">
+                  <div class="w-9 h-9 rounded-lg bg-[#272727] flex items-center justify-center text-white shrink-0">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m10 9 5 3-5 3z"/></svg>
+                  </div>
+                  <div class="text-white font-medium text-sm sm:text-base">Your Uploads</div>
+                </div>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="text-gray-400"><path d="m9 18 6-6-6-6"/></svg>
+              </a>
+            </div>
+          </div>
+
+          <div class="mb-8">
+            <h2 class="text-white font-semibold text-lg mb-1">Subscriptions</h2>
+            <p class="text-gray-400 text-sm mb-3">Stored locally on your device.</p>
+            ${
+              subs.length === 0
+                ? `<p class="text-gray-500 text-sm">No subscriptions yet.</p>`
+                : `<div class="flex flex-col gap-2">
+                    ${subs
+                      .map((ch) => {
+                        const label = subMeta[ch]?.name || ch;
+                        const href = subMeta[ch]?.name ? `/user/${encodeURIComponent(ch)}` : '/subscriptions';
+                        return `
+                      <div class="flex items-center justify-between p-3 bg-[#1a1a1a] rounded-xl">
+                        <span class="text-white text-sm">${escapeHtml(label)}</span>
+                        <a href="${href}" class="text-blue-400 text-xs">View</a>
+                      </div>
+                    `;
+                      })
+                      .join('')}
+                  </div>`
+            }
+          </div>
+
+          <button
+            id="ptube-profile-signout"
+            type="button"
+            class="w-full bg-[#272727] hover:bg-[#383838] text-white font-medium py-3 rounded-xl transition-colors cursor-pointer"
+          >
+            Sign out
+          </button>
+        </div>
+      `;
+
+      bindAgeButtons();
+      document.querySelectorAll('[data-search-source]').forEach((cb) => {
+        cb.addEventListener('change', () => {
+          const prefs = (() => {
+            try { return JSON.parse(localStorage.getItem('ptube_user_prefs') || '{}') || {}; } catch { return {}; }
+          })();
+          const nextSources = {
+            youtube: (document.querySelector('[data-search-source="youtube"]') as HTMLInputElement | null)?.checked ?? true,
+            tmdb: (document.querySelector('[data-search-source="tmdb"]') as HTMLInputElement | null)?.checked ?? true,
+            learn: (document.querySelector('[data-search-source="learn"]') as HTMLInputElement | null)?.checked ?? true,
+          };
+          prefs.searchSources = nextSources;
+          localStorage.setItem('ptube_user_prefs', JSON.stringify(prefs));
+          const activeList = Object.entries(nextSources).filter(([, v]) => v).map(([k]) => k).join(',');
+          document.cookie = `ptube_search_sources=${encodeURIComponent(activeList)}; path=/; max-age=31536000; SameSite=Lax`;
+        });
+      });
+      document.getElementById('ptube-profile-signout')?.addEventListener('click', async () => {
+        await sb?.auth.signOut();
+        window.location.reload();
+      });
+
+      if (sb) {
+        sb.auth.getSession().then(({ data: { session } }) => {
+          if (!session?.access_token) return;
+          fetch(`/api/liked?age=${savedAge}`, {
+            headers: { Authorization: `Bearer ${session.access_token}` },
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((d: any) => {
+              const el = document.getElementById('ptube-profile-liked-count');
+              if (el && Array.isArray(d?.videos)) {
+                el.textContent = String(d.videos.length);
+              }
+            })
+            .catch(() => {});
+        });
+      }
+    }
+
+    bindAgeButtons();
+    document.getElementById('ptube-guest-signin-btn')?.addEventListener('click', () => {
+      signInWithPAuth();
+    });
+
+    if (sb) {
+      sb.auth.getSession().then(({ data: { session } }) => {
+        if (session?.user) renderSignedIn(session.user);
+      });
+    }
+  </script>
+</PTubeLayout>

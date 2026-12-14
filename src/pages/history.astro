@@ -1,0 +1,44 @@
+---
+import PTubeLayout from '../layouts/PTubeLayout.astro';
+---
+<PTubeLayout title="Watch History - PTube">
+  <div class="max-w-5xl mx-auto px-4 py-6">
+    <div class="flex items-center justify-between mb-6">
+      <h1 class="text-2xl font-bold text-white">Watch History</h1>
+      <button id="ptube-clear-history" type="button" class="px-4 py-2 rounded-full bg-yt-spec-raised-background hover:bg-[#383838] text-xs font-semibold text-white cursor-pointer">
+        Clear History
+      </button>
+    </div>
+    <div id="ptube-history-grid" class="flex flex-col gap-3"></div>
+  </div>
+  <script>
+    const grid = document.getElementById('ptube-history-grid');
+    const clearBtn = document.getElementById('ptube-clear-history');
+    function renderHistory() {
+      if (!grid) return;
+      try {
+        const list = JSON.parse(localStorage.getItem('ptube_watch_history') || '[]');
+        if (!Array.isArray(list) || list.length === 0) {
+          grid.innerHTML = '<p class="text-yt-spec-text-secondary py-12 text-center">No watch history yet.</p>';
+          return;
+        }
+        grid.innerHTML = list.map((item: any) => `
+          <a href="/watch?v=${encodeURIComponent(item.id)}" class="flex gap-4 p-2 rounded-xl hover:bg-yt-spec-raised-background transition-colors">
+            <img src="${item.thumbnail || `https://picsum.photos/seed/${item.id}/320/180`}" class="w-44 aspect-video object-cover rounded-lg bg-[#272727]" />
+            <div class="min-w-0 flex-1 py-1">
+              <h3 class="text-white font-semibold text-sm md:text-base line-clamp-2">${item.title || 'Untitled Video'}</h3>
+              <p class="text-xs text-yt-spec-text-secondary mt-1">${new Date(item.watchedAt || Date.now()).toLocaleDateString()}</p>
+            </div>
+          </a>
+        `).join('');
+      } catch {
+        grid.innerHTML = '<p class="text-yt-spec-text-secondary">Could not load watch history.</p>';
+      }
+    }
+    renderHistory();
+    clearBtn?.addEventListener('click', () => {
+      localStorage.removeItem('ptube_watch_history');
+      renderHistory();
+    });
+  </script>
+</PTubeLayout>

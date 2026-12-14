@@ -1,0 +1,993 @@
+---
+import PTubeLayout from '../../layouts/PTubeLayout.astro';
+import { attachPAuthProfiles, getAgeFromRequest, getPTubeEnv } from '../../lib/ptubeServer';
+
+const env = getPTubeEnv(Astro.locals);
+const age = getAgeFromRequest(Astro.request);
+const targetId = String(Astro.params.id || '').trim();
+
+const dbKey = env.supabaseServiceKey || env.supabaseAnonKey;
+const headers = { apikey: dbKey, Authorization: `Bearer ${dbKey}`, Accept: 'application/json' };
+const cols = 'id,title,description,url,thumbnail,views,duration,is_shortz,tube,userId,createdAt,age,likeCount,dislikeCount';
+
+let initialShorts: any[] = [];
+if (env.supabaseUrl && dbKey) {
+  let targetItem: any = null;
+  if (targetId) {
+    try {
+      const tRes = await fetch(
+        `${env.supabaseUrl}/rest/v1/File?select=${cols}&id=eq.${encodeURIComponent(targetId)}&limit=1`,
+        { headers }
+      );
+      const tRows: any = tRes.ok ? await tRes.json() : [];
+      if (Array.isArray(tRows) && tRows[0]) {
+        if (!tRows[0].is_shortz) {
+          return Astro.redirect(`/watch?v=${encodeURIComponent(tRows[0].id)}`, 302);
+        }
+        targetItem = tRows[0];
+      }
+    } catch {}
+  }
+
+  try {
+    const sRes = await fetch(
+      `${env.supabaseUrl}/rest/v1/File?select=${cols}&is_shortz=eq.true&tube=eq.true&age=lte.${age}&order=createdAt.desc&limit=10`,
+      { headers }
+    );
+    const sRows: any = sRes.ok ? await sRes.json() : [];
+    const list: any[] = Array.isArray(sRows) ? sRows : [];
+    const combined: any[] = [];
+    if (targetItem) combined.push(targetItem);
+    for (const s of list) {
+      if (!combined.some((x) => x.id === s.id)) combined.push(s);
+    }
+    initialShorts = await attachPAuthProfiles(env, combined, 'userId');
+  } catch {}
+}
+
+const activeTitle = initialShorts[0]?.title ? `${initialShorts[0].title} - Shortz - PTube` : 'Shortz - PTube';
+---
+<PTubeLayout title={activeTitle} description="Watch bite-sized videos and Shortz on PTube." hideMobileTopbar={true}>
+  <div
+    id="ptube-shortz-container"
+    data-initial-shorts={JSON.stringify(initialShorts)}
+    data-target-id={targetId}
+    class="h-[calc(100dvh-56px)] md:h-[calc(100vh-56px)] overflow-y-scroll snap-y snap-mandatory bg-[#0f0f0f] md:bg-black no-scrollbar relative"
+  >
+    {initialShorts.length === 0 && (
+      <div class="h-full flex flex-col items-center justify-center text-gray-400 px-4 text-center">
+        <p class="text-base font-medium mb-3">No Shortz available right now.</p>
+        <a href="/" class="px-5 py-2 rounded-full bg-white text-black text-sm font-semibold">Back to Home</a>
+      </div>
+    )}
+  </div>
+
+  <!-- Auth Toast -->
+  <div id="ptube-shortz-auth-toast" class="hidden fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-[220] bg-[#282828] border border-[#3f3f3f] text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 text-sm">
+    <span>Please sign in to like or dislike Shortz.</span>
+    <button id="ptube-shortz-signin-btn" type="button" class="px-3 py-1.5 rounded-full bg-blue-600 hover:bg-blue-700 text-xs font-semibold cursor-pointer">
+      Sign in
+    </button>
+  </div>
+
+  <!-- Description Bottom Sheet Modal -->
+  <div id="ptube-shortz-desc-modal" class="hidden fixed inset-0 z-[210] flex flex-col justify-end md:items-center md:justify-center">
+    <div id="ptube-shortz-desc-backdrop" class="absolute inset-0 bg-black/60 backdrop-blur-sm"></div>
+    <div class="relative bg-[#212121] w-full md:max-w-lg rounded-t-2xl md:rounded-2xl shadow-2xl max-h-[80vh] overflow-y-auto">
+      <div class="sticky top-0 bg-[#212121] flex items-center justify-between p-4 border-b border-[#333]">
+        <h2 class="text-white font-bold text-lg">Description</h2>
+        <button id="ptube-shortz-desc-close" type="button" class="p-2 text-white hover:bg-white/10 rounded-full cursor-pointer">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      <div id="ptube-shortz-desc-body" class="p-4"></div>
+    </div>
+  </div>
+
+  <!-- Save to Playlist Bottom Sheet Modal -->
+  <div id="ptube-shortz-save-modal" class="hidden fixed inset-0 z-[210] flex flex-col justify-end md:items-center md:justify-center">
+    <div id="ptube-shortz-save-backdrop" class="absolute inset-0 bg-black/60 backdrop-blur-sm"></div>
+    <div class="relative bg-[#212121] w-full md:max-w-md rounded-t-2xl md:rounded-2xl shadow-2xl max-h-[70vh] overflow-y-auto">
+      <div class="sticky top-0 bg-[#212121] flex items-center justify-between p-4 border-b border-[#333]">
+        <h2 class="text-white font-bold text-lg">Save to playlist</h2>
+        <button id="ptube-shortz-save-close" type="button" class="p-2 text-white hover:bg-white/10 rounded-full cursor-pointer">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      <div id="ptube-shortz-save-list" class="p-4 flex flex-col gap-1"></div>
+    </div>
+  </div>
+
+  <!-- Comments Drawer Modal -->
+  <div id="ptube-shortz-comments-modal" class="hidden fixed inset-0 z-[215] flex flex-col justify-end md:items-center md:justify-center">
+    <div id="ptube-shortz-comments-backdrop" class="absolute inset-0 bg-black/60 backdrop-blur-sm"></div>
+    <div class="relative bg-[#181818] w-full md:max-w-lg rounded-t-2xl md:rounded-2xl shadow-2xl border border-[#2f2f2f] flex flex-col max-h-[82vh]">
+      <div class="flex items-center justify-between px-4 py-3.5 border-b border-[#2f2f2f]">
+        <h2 class="text-white font-bold text-base flex items-center gap-2">
+          <span>Comments</span>
+          <span id="ptube-shortz-comments-count" class="text-xs font-medium text-gray-400"></span>
+        </h2>
+        <button id="ptube-shortz-comments-close" type="button" class="p-1.5 text-gray-300 hover:text-white hover:bg-white/10 rounded-full cursor-pointer">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+
+      <!-- Non-logged-in Gate -->
+      <div id="ptube-shortz-comments-gate" class="hidden p-6 text-center">
+        <p class="text-white text-sm font-medium mb-1">Comments are only visible to signed-in users.</p>
+        <p class="text-gray-400 text-xs mb-4">Sign in with your Pixovia account to view and post comments.</p>
+        <button id="ptube-shortz-comments-signin" type="button" class="px-5 py-2 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer">
+          Sign in
+        </button>
+      </div>
+
+      <!-- Logged-in Body -->
+      <div id="ptube-shortz-comments-body" class="hidden flex-1 flex-col min-h-0 overflow-hidden">
+        <div id="ptube-shortz-comments-list" class="flex-1 overflow-y-auto p-4 space-y-4"></div>
+
+        <div class="p-3 border-t border-[#2f2f2f] bg-[#212121] shrink-0">
+          <div id="ptube-shortz-gif-preview" class="hidden mb-2 relative w-fit rounded-lg overflow-hidden border border-[#3f3f3f] bg-[#121212]">
+            <img id="ptube-shortz-gif-img" src="" alt="Selected GIF" class="h-24 w-auto object-contain block" />
+            <button id="ptube-shortz-gif-clear" type="button" class="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/75 text-white flex items-center justify-center cursor-pointer">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+            </button>
+          </div>
+          <div class="flex items-center gap-2">
+            <button id="ptube-shortz-gif-btn" type="button" class="px-3 py-2 rounded-full bg-[#2b2b2b] hover:bg-[#383838] text-xs font-semibold text-gray-200 cursor-pointer shrink-0">
+              GIF
+            </button>
+            <input id="ptube-shortz-comment-input" type="text" placeholder="Add a comment..." class="flex-1 bg-[#121212] border border-[#383838] focus:border-blue-500 rounded-full px-4 py-2 text-sm text-white placeholder-gray-500 outline-none" />
+            <button id="ptube-shortz-comment-send" type="button" class="px-4 py-2 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer shrink-0">
+              Post
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Giphy Modal for Shortz Comments -->
+  <div id="ptube-shortz-giphy-modal" class="hidden fixed inset-0 z-[230] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-sm">
+    <div class="w-full sm:max-w-md bg-[#212121] border border-[#383838] rounded-t-2xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden max-h-[80vh] sm:max-h-[520px]">
+      <div class="p-3 border-b border-[#383838] flex items-center gap-2 bg-[#282828]">
+        <input id="ptube-shortz-giphy-search" type="text" placeholder="Search GIPHY..." class="flex-1 bg-[#181818] border border-[#3f3f3f] rounded-lg px-3 py-2 text-sm text-white placeholder-[#888] outline-none focus:border-blue-500" />
+        <button id="ptube-shortz-giphy-close" type="button" class="text-gray-400 hover:text-white px-2 py-1 cursor-pointer">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      <div class="flex-1 overflow-y-auto p-3 min-h-[260px]">
+        <div id="ptube-shortz-giphy-grid" class="grid grid-cols-2 sm:grid-cols-3 gap-2"></div>
+      </div>
+      <div class="px-3 py-1.5 border-t border-[#383838] bg-[#181818] text-[10px] text-[#888] text-right">
+        Powered by GIPHY
+      </div>
+    </div>
+  </div>
+
+  <script>
+    import { getPTubeAuthClient, signInWithPAuth } from '../../lib/supabaseClient';
+    import { isChannelSubscribed, toggleChannelSubscription } from '../../lib/subscriptionsClient';
+    import { recordWatchKeywords } from '../../lib/watchKeywords';
+
+    const container = document.getElementById('ptube-shortz-container');
+    const authToast = document.getElementById('ptube-shortz-auth-toast');
+    const signInBtn = document.getElementById('ptube-shortz-signin-btn');
+    const descModal = document.getElementById('ptube-shortz-desc-modal');
+    const descBody = document.getElementById('ptube-shortz-desc-body');
+    const saveModal = document.getElementById('ptube-shortz-save-modal');
+    const saveList = document.getElementById('ptube-shortz-save-list');
+
+    signInBtn?.addEventListener('click', () => signInWithPAuth());
+    document.getElementById('ptube-shortz-desc-close')?.addEventListener('click', () => descModal?.classList.add('hidden'));
+    document.getElementById('ptube-shortz-desc-backdrop')?.addEventListener('click', () => descModal?.classList.add('hidden'));
+    document.getElementById('ptube-shortz-save-close')?.addEventListener('click', () => saveModal?.classList.add('hidden'));
+    document.getElementById('ptube-shortz-save-backdrop')?.addEventListener('click', () => saveModal?.classList.add('hidden'));
+
+    const sb = getPTubeAuthClient();
+    const env = (window as any).__PTUBE_ENV__ || {};
+    const age = parseInt(localStorage.getItem('ptube_user_age') || '13', 10) || 13;
+
+    let shorts: any[] = [];
+    try {
+      shorts = JSON.parse(container?.getAttribute('data-initial-shorts') || '[]') || [];
+    } catch {}
+
+    let currentPage = 1;
+    let loadingMore = false;
+    let hasMore = shorts.length >= 10;
+    const voteState: Record<string, 'like' | 'dislike' | 'none'> = {};
+
+    function escapeHtml(str: string): string {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function fmtCount(num?: number | null): string {
+      if (!num) return '0';
+      if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+      if (num >= 1_000) return `${(num / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
+      return String(num);
+    }
+
+    function fmtDate(d?: string | null): string {
+      if (!d) return '';
+      const date = new Date(d);
+      if (isNaN(date.getTime())) return '';
+      return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    }
+
+    function showAuthNeeded() {
+      authToast?.classList.remove('hidden');
+      setTimeout(() => authToast?.classList.add('hidden'), 4000);
+    }
+
+    function getPlayableUrls(s: any): string[] {
+      const urls: string[] = [];
+      let raw: any = s?.url;
+      if (!raw) return urls;
+      if (typeof raw === 'string') {
+        const trimmed = raw.trim();
+        if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return [trimmed];
+        if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+          try { raw = JSON.parse(trimmed); } catch { return urls; }
+        } else if (trimmed) {
+          return [trimmed];
+        }
+      }
+      if (raw && typeof raw === 'object') {
+        if (typeof raw.url === 'string' && raw.url.startsWith('http')) urls.push(raw.url);
+        if (typeof raw.src === 'string' && raw.src.startsWith('http')) urls.push(raw.src);
+        const vals = Array.isArray(raw) ? raw : Object.values(raw);
+        for (const item of vals) {
+          if (typeof item === 'string' && item.startsWith('http') && !urls.includes(item)) {
+            urls.push(item);
+          } else if (item && typeof item === 'object') {
+            const u = item.url || item.src || '';
+            if (typeof u === 'string' && u.startsWith('http') && !urls.includes(u)) urls.push(u);
+          }
+        }
+      }
+      return urls;
+    }
+
+    function renderShortCardHtml(s: any, index: number): string {
+      const chName = s.User?.name || 'Channel';
+      const chId = s.User?.id || s.userId || '';
+      const handle = (s.User?.username || chName).replace(/\s+/g, '').toLowerCase();
+      const chAvatar = s.User?.image || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(chName)}`;
+      const isSub = isChannelSubscribed(chId, chName);
+      const videoUrls = getPlayableUrls(s);
+      const poster = s.thumbnail || `https://picsum.photos/seed/${s.id}/400/700`;
+      const myVote = voteState[s.id] || 'none';
+      const likes = Number(s.likeCount || 0);
+      const dislikes = Number(s.dislikeCount || 0);
+
+      const thumbUpSvg = `<svg width="22" height="22" viewBox="0 0 24 24" fill="${myVote === 'like' ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>`;
+      const thumbDownSvg = `<svg width="22" height="22" viewBox="0 0 24 24" fill="${myVote === 'dislike' ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>`;
+      const bookmarkSvg = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>`;
+      const commentSvg = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;
+      const shareSvg = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>`;
+
+      return `
+        <div class="h-full w-full snap-start flex justify-center items-center relative md:py-6" data-short-slide data-id="${escapeHtml(s.id)}" data-index="${index}">
+          <div class="relative h-full w-full md:h-full md:aspect-[9/16] md:w-auto bg-[#272727] md:rounded-2xl overflow-hidden flex items-center justify-center shadow-2xl">
+            <video
+              data-short-video="${escapeHtml(s.id)}"
+              data-urls="${escapeHtml(JSON.stringify(videoUrls))}"
+              data-url-idx="0"
+              ${index === 0 && videoUrls[0] ? `src="${escapeHtml(videoUrls[0])}" autoplay` : ''}
+              poster="${escapeHtml(poster)}"
+              loop
+              playsinline
+              preload="${index === 0 ? 'auto' : 'none'}"
+              class="w-full h-full object-contain bg-black cursor-pointer"
+            ></video>
+
+            <!-- Custom Center Play/Pause Indicator -->
+            <div data-short-play-indicator class="pointer-events-none absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-150">
+              <div class="w-11 h-11 rounded-full bg-black/50 backdrop-blur-xs flex items-center justify-center text-white">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+              </div>
+            </div>
+
+            <!-- Top-Right Mute/Unmute Button -->
+            <button
+              type="button"
+              data-short-mute
+              class="absolute top-3 right-2.5 z-10 w-8 h-8 rounded-full bg-black/35 text-white flex items-center justify-center hover:bg-black/60 cursor-pointer drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]"
+              aria-label="Toggle sound"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+            </button>
+
+            <!-- Custom Bottom Progress Bar -->
+            <div class="absolute bottom-0 left-0 right-0 h-[3px] bg-white/20 z-20 pointer-events-none">
+              <div data-short-progress class="h-full bg-red-600 w-0 transition-[width] duration-100"></div>
+            </div>
+
+            <!-- Bottom Info Overlay -->
+            <div class="absolute bottom-0 left-0 w-full px-4 pt-10 pb-8 md:p-6 md:pb-6 bg-gradient-to-t from-black/90 via-black/40 to-transparent flex flex-col justify-end pointer-events-none">
+              <div class="flex items-center gap-2.5 mb-2.5 pointer-events-auto">
+                <a href="/user/${escapeHtml(chId)}" class="shrink-0">
+                  <img src="${escapeHtml(chAvatar)}" alt="${escapeHtml(chName)}" class="w-9 h-9 rounded-full object-cover bg-[#1a1a1a] border border-[#272727]" />
+                </a>
+                <a href="/user/${escapeHtml(chId)}" class="font-bold text-white text-sm hover:underline truncate max-w-[140px]">@${escapeHtml(handle)}</a>
+                <button
+                  type="button"
+                  data-short-sub-btn
+                  data-ch-id="${escapeHtml(chId)}"
+                  data-ch-name="${escapeHtml(chName)}"
+                  data-ch-avatar="${escapeHtml(chAvatar)}"
+                  class="${isSub ? 'bg-white/20 text-white' : 'bg-white text-black'} px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors backdrop-blur-sm cursor-pointer shrink-0"
+                >
+                  ${isSub ? 'Subscribed' : 'Subscribe'}
+                </button>
+              </div>
+              <button
+                type="button"
+                data-short-desc-btn="${escapeHtml(s.id)}"
+                class="text-white text-sm md:text-base font-medium line-clamp-2 text-left hover:underline cursor-pointer pointer-events-auto pr-12 md:pr-0"
+              >
+                ${escapeHtml(s.title)}
+              </button>
+            </div>
+
+            <!-- Mobile Action Bar (Compact outline icons with subtle dark drop-shadow) -->
+            <div class="md:hidden absolute right-2 bottom-8 flex flex-col items-center gap-3.5 z-10">
+              <button type="button" data-short-rate="like" data-short-id="${escapeHtml(s.id)}" class="flex flex-col items-center gap-0.5 cursor-pointer">
+                <div class="p-1.5 rounded-full flex items-center justify-center drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] ${myVote === 'like' ? 'text-blue-400 bg-black/35' : 'text-white bg-black/20'}">
+                  ${thumbUpSvg}
+                </div>
+                <span data-like-label="${escapeHtml(s.id)}" class="text-white text-[11px] font-semibold drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">${fmtCount(likes)}</span>
+              </button>
+
+              <button type="button" data-short-rate="dislike" data-short-id="${escapeHtml(s.id)}" class="flex flex-col items-center gap-0.5 cursor-pointer">
+                <div class="p-1.5 rounded-full flex items-center justify-center drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] ${myVote === 'dislike' ? 'text-red-400 bg-black/35' : 'text-white bg-black/20'}">
+                  ${thumbDownSvg}
+                </div>
+                <span data-dislike-label="${escapeHtml(s.id)}" class="text-white text-[11px] font-semibold drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">${dislikes > 0 ? fmtCount(dislikes) : 'Dislike'}</span>
+              </button>
+
+              <button type="button" data-short-comments="${escapeHtml(s.id)}" class="flex flex-col items-center gap-0.5 cursor-pointer">
+                <div class="p-1.5 rounded-full bg-black/20 flex items-center justify-center text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
+                  ${commentSvg}
+                </div>
+                <span class="text-white text-[11px] font-semibold drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">Comments</span>
+              </button>
+
+              <button type="button" data-short-save="${escapeHtml(s.id)}" class="flex flex-col items-center gap-0.5 cursor-pointer">
+                <div class="p-1.5 rounded-full bg-black/20 flex items-center justify-center text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
+                  ${bookmarkSvg}
+                </div>
+                <span class="text-white text-[11px] font-semibold drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">Save</span>
+              </button>
+
+              <button type="button" data-short-share="${escapeHtml(s.id)}" class="flex flex-col items-center gap-0.5 cursor-pointer">
+                <div class="p-1.5 rounded-full bg-black/20 flex items-center justify-center text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
+                  ${shareSvg}
+                </div>
+                <span class="text-white text-[11px] font-semibold drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">Share</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Desktop Action Bar -->
+          <div class="hidden md:flex flex-col justify-end pb-8 ml-4 gap-4 h-full">
+            <button type="button" data-short-rate="like" data-short-id="${escapeHtml(s.id)}" class="flex flex-col items-center gap-1.5 cursor-pointer">
+              <div class="w-12 h-12 rounded-full flex items-center justify-center transition-colors shadow-lg ${myVote === 'like' ? 'bg-blue-600/40 text-blue-400' : 'bg-[#272727] hover:bg-[#3f3f3f] text-white'}">
+                ${thumbUpSvg}
+              </div>
+              <span data-like-label="${escapeHtml(s.id)}" class="text-[#f1f1f1] text-xs font-semibold">${fmtCount(likes)}</span>
+            </button>
+
+            <button type="button" data-short-rate="dislike" data-short-id="${escapeHtml(s.id)}" class="flex flex-col items-center gap-1.5 cursor-pointer">
+              <div class="w-12 h-12 rounded-full flex items-center justify-center transition-colors shadow-lg ${myVote === 'dislike' ? 'bg-red-600/40 text-red-400' : 'bg-[#272727] hover:bg-[#3f3f3f] text-white'}">
+                ${thumbDownSvg}
+              </div>
+              <span data-dislike-label="${escapeHtml(s.id)}" class="text-[#f1f1f1] text-xs font-semibold">${dislikes > 0 ? fmtCount(dislikes) : 'Dislike'}</span>
+            </button>
+
+            <button type="button" data-short-comments="${escapeHtml(s.id)}" class="flex flex-col items-center gap-1.5 cursor-pointer">
+              <div class="w-12 h-12 bg-[#272727] hover:bg-[#3f3f3f] rounded-full flex items-center justify-center text-white shadow-lg">
+                ${commentSvg}
+              </div>
+              <span class="text-[#f1f1f1] text-xs font-semibold">Comments</span>
+            </button>
+
+            <button type="button" data-short-save="${escapeHtml(s.id)}" class="flex flex-col items-center gap-1.5 cursor-pointer">
+              <div class="w-12 h-12 bg-[#272727] hover:bg-[#3f3f3f] rounded-full flex items-center justify-center text-white shadow-lg">
+                ${bookmarkSvg}
+              </div>
+              <span class="text-[#f1f1f1] text-xs font-semibold">Save</span>
+            </button>
+
+            <button type="button" data-short-share="${escapeHtml(s.id)}" class="flex flex-col items-center gap-1.5 cursor-pointer">
+              <div class="w-12 h-12 bg-[#272727] hover:bg-[#3f3f3f] rounded-full flex items-center justify-center text-white shadow-lg">
+                ${shareSvg}
+              </div>
+              <span class="text-[#f1f1f1] text-xs font-semibold">Share</span>
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    function openSaveModal(videoId: string) {
+      if (!saveList || !saveModal) return;
+      const renderList = () => {
+        let prefs: any = {};
+        try { prefs = JSON.parse(localStorage.getItem('ptube_user_prefs') || '{}') || {}; } catch {}
+        const pls: any[] = Array.isArray(prefs.localPlaylists) && prefs.localPlaylists.length
+          ? prefs.localPlaylists
+          : [{ id: 'watch_later', name: 'Watch later', items: [] }];
+
+        saveList.innerHTML = pls
+          .map((pl) => {
+            const ids: string[] = Array.isArray(pl.items) ? pl.items : Array.isArray(pl.videoIds) ? pl.videoIds : [];
+            const inPl = ids.includes(videoId);
+            return `
+              <button type="button" data-toggle-pl="${escapeHtml(pl.id)}" class="flex items-center gap-3.5 p-3 hover:bg-white/10 rounded-xl transition-colors text-left cursor-pointer">
+                <div class="w-5 h-5 rounded border-2 flex items-center justify-center shrink-0 ${inPl ? 'bg-blue-500 border-blue-500 text-white' : 'border-gray-400'}">
+                  ${inPl ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>' : ''}
+                </div>
+                <span class="text-white font-medium text-sm">${escapeHtml(pl.name)}</span>
+              </button>
+            `;
+          })
+          .join('');
+
+        saveList.querySelectorAll('[data-toggle-pl]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const plId = (btn as HTMLElement).getAttribute('data-toggle-pl');
+            let p: any = {};
+            try { p = JSON.parse(localStorage.getItem('ptube_user_prefs') || '{}') || {}; } catch {}
+            const arr: any[] = Array.isArray(p.localPlaylists) && p.localPlaylists.length
+              ? p.localPlaylists
+              : [{ id: 'watch_later', name: 'Watch later', items: [] }];
+            const target = arr.find((x) => x.id === plId);
+            if (target) {
+              const cur: string[] = Array.isArray(target.items) ? target.items : Array.isArray(target.videoIds) ? target.videoIds : [];
+              const next = cur.includes(videoId) ? cur.filter((x) => x !== videoId) : [...cur, videoId];
+              target.items = next;
+              target.videoIds = next;
+            }
+            p.localPlaylists = arr;
+            localStorage.setItem('ptube_user_prefs', JSON.stringify(p));
+            renderList();
+          });
+        });
+      };
+      renderList();
+      saveModal.classList.remove('hidden');
+    }
+
+    async function handleRate(shortId: string, target: 'like' | 'dislike') {
+      const session = sb ? (await sb.auth.getSession()).data?.session : null;
+      if (!session?.access_token) {
+        showAuthNeeded();
+        return;
+      }
+
+      const item = shorts.find((x) => x.id === shortId);
+      if (!item) return;
+
+      const prevVote = voteState[shortId] || 'none';
+      const nextAction = prevVote === target ? 'none' : target;
+      const prevLike = Number(item.likeCount || 0);
+      const prevDislike = Number(item.dislikeCount || 0);
+
+      let newLike = prevLike;
+      let newDislike = prevDislike;
+      if (prevVote === 'like') newLike = Math.max(0, newLike - 1);
+      if (prevVote === 'dislike') newDislike = Math.max(0, newDislike - 1);
+      if (nextAction === 'like') newLike += 1;
+      if (nextAction === 'dislike') newDislike += 1;
+
+      voteState[shortId] = nextAction;
+      item.likeCount = newLike;
+      item.dislikeCount = newDislike;
+      syncRateUI(shortId, nextAction, newLike, newDislike);
+
+      try {
+        const res = await fetch('/api/like', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({ fileId: shortId, action: nextAction }),
+        });
+        if (res.ok) {
+          const data: any = await res.json();
+          voteState[shortId] = data.action || nextAction;
+          item.likeCount = Number(data.likeCount ?? newLike);
+          item.dislikeCount = Number(data.dislikeCount ?? newDislike);
+          syncRateUI(shortId, voteState[shortId], item.likeCount, item.dislikeCount);
+          if (voteState[shortId] === 'like' && item.title) {
+            recordWatchKeywords(item.title, true);
+          }
+        }
+      } catch {}
+    }
+
+    function syncRateUI(shortId: string, vote: string, likes: number, dislikes: number) {
+      document.querySelectorAll(`[data-like-label="${shortId}"]`).forEach((el) => {
+        el.textContent = fmtCount(likes);
+      });
+      document.querySelectorAll(`[data-dislike-label="${shortId}"]`).forEach((el) => {
+        el.textContent = dislikes > 0 ? fmtCount(dislikes) : 'Dislike';
+      });
+      document.querySelectorAll(`[data-short-rate="like"][data-short-id="${shortId}"] > div`).forEach((box) => {
+        box.classList.toggle('bg-blue-600/45', vote === 'like');
+        box.classList.toggle('text-blue-400', vote === 'like');
+      });
+      document.querySelectorAll(`[data-short-rate="dislike"][data-short-id="${shortId}"] > div`).forEach((box) => {
+        box.classList.toggle('bg-red-600/45', vote === 'dislike');
+        box.classList.toggle('text-red-400', vote === 'dislike');
+      });
+    }
+
+    function bindSlideEvents(scope: ParentNode) {
+      scope.querySelectorAll('[data-short-sub-btn]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const chId = btn.getAttribute('data-ch-id') || '';
+          const chName = btn.getAttribute('data-ch-name') || '';
+          const chAv = btn.getAttribute('data-ch-avatar') || '';
+          const isSub = toggleChannelSubscription(chId, chName, chAv);
+          document.querySelectorAll(`[data-short-sub-btn][data-ch-id="${chId}"]`).forEach((b) => {
+            b.textContent = isSub ? 'Subscribed' : 'Subscribe';
+            b.className = `${isSub ? 'bg-white/20 text-white' : 'bg-white text-black'} px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors backdrop-blur-sm cursor-pointer shrink-0`;
+          });
+        });
+      });
+
+      scope.querySelectorAll('[data-short-desc-btn]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const sid = btn.getAttribute('data-short-desc-btn');
+          const s = shorts.find((x) => x.id === sid);
+          if (!s || !descBody || !descModal) return;
+          descBody.innerHTML = `
+            <h3 class="text-white font-bold text-lg mb-2">${escapeHtml(s.title)}</h3>
+            <div class="flex items-center gap-3 text-xs text-gray-400 mb-4">
+              <span>${fmtCount(s.views)} views</span>
+              <span>•</span>
+              <span>${escapeHtml(fmtDate(s.createdAt))}</span>
+            </div>
+            <p class="text-white/90 text-sm whitespace-pre-wrap leading-relaxed">${escapeHtml(s.description || 'No description provided.')}</p>
+          `;
+          descModal.classList.remove('hidden');
+        });
+      });
+
+      scope.querySelectorAll('[data-short-comments]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const sid = btn.getAttribute('data-short-comments');
+          if (sid) openShortComments(sid);
+        });
+      });
+
+      scope.querySelectorAll('[data-short-save]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const sid = btn.getAttribute('data-short-save');
+          if (sid) openSaveModal(sid);
+        });
+      });
+
+      scope.querySelectorAll('[data-short-share]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const sid = btn.getAttribute('data-short-share');
+          const shareUrl = sid ? `${window.location.origin}/shortz/${sid}` : window.location.href;
+          const showToast = () => {
+            let t = document.getElementById('ptube-shortz-copy-toast');
+            if (!t) {
+              t = document.createElement('div');
+              t.id = 'ptube-shortz-copy-toast';
+              t.className = 'fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-[250] bg-[#282828] border border-[#3f3f3f] text-white px-4 py-2.5 rounded-full shadow-2xl text-xs font-semibold';
+              document.body.appendChild(t);
+            }
+            t.textContent = 'Link copied to clipboard';
+            t.classList.remove('hidden');
+            clearTimeout((t as any)._timer);
+            (t as any)._timer = setTimeout(() => t?.classList.add('hidden'), 2200);
+          };
+          if (navigator.clipboard?.writeText) {
+            navigator.clipboard.writeText(shareUrl).then(showToast).catch(() => {});
+          } else {
+            const inp = document.createElement('input');
+            inp.value = shareUrl;
+            document.body.appendChild(inp);
+            inp.select();
+            try { document.execCommand('copy'); showToast(); } catch {}
+            inp.remove();
+          }
+        });
+      });
+
+      scope.querySelectorAll('[data-short-rate]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const sid = btn.getAttribute('data-short-id') || '';
+          const action = btn.getAttribute('data-short-rate') as 'like' | 'dislike';
+          if (sid && action) handleRate(sid, action);
+        });
+      });
+
+      // Custom tap-to-play/pause, progress bar, mute toggle, and URL failover
+      scope.querySelectorAll('video[data-short-video]').forEach((vidEl) => {
+        const vid = vidEl as HTMLVideoElement;
+        const slide = vid.closest('[data-short-slide]');
+        const indicator = slide?.querySelector('[data-short-play-indicator]') as HTMLElement | null;
+        const progressEl = slide?.querySelector('[data-short-progress]') as HTMLElement | null;
+        const muteBtn = slide?.querySelector('[data-short-mute]') as HTMLElement | null;
+
+        const playSvg = '<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
+        const pauseSvg = '<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>';
+        const volOnSvg = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+        const volOffSvg = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>';
+
+        vid.addEventListener('click', () => {
+          if (vid.paused) {
+            vid.play().catch(() => {});
+            if (indicator) {
+              const box = indicator.firstElementChild;
+              if (box) box.innerHTML = playSvg;
+              indicator.classList.remove('opacity-0');
+              setTimeout(() => indicator.classList.add('opacity-0'), 450);
+            }
+          } else {
+            vid.pause();
+            if (indicator) {
+              const box = indicator.firstElementChild;
+              if (box) box.innerHTML = pauseSvg;
+              indicator.classList.remove('opacity-0');
+            }
+          }
+        });
+
+        vid.addEventListener('play', () => {
+          indicator?.classList.add('opacity-0');
+        });
+
+        vid.addEventListener('timeupdate', () => {
+          if (progressEl && vid.duration > 0) {
+            progressEl.style.width = `${Math.min(100, (vid.currentTime / vid.duration) * 100)}%`;
+          }
+        });
+
+        muteBtn?.addEventListener('click', (e) => {
+          e.stopPropagation();
+          vid.muted = !vid.muted;
+          muteBtn.innerHTML = vid.muted ? volOffSvg : volOnSvg;
+        });
+
+        vid.addEventListener('error', () => {
+          let urls: string[] = [];
+          try { urls = JSON.parse(vid.getAttribute('data-urls') || '[]') || []; } catch {}
+          const nextIdx = (parseInt(vid.getAttribute('data-url-idx') || '0', 10) || 0) + 1;
+          if (nextIdx < urls.length) {
+            vid.setAttribute('data-url-idx', String(nextIdx));
+            vid.src = urls[nextIdx];
+            vid.load();
+            vid.play().catch(() => {});
+          }
+        });
+      });
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          const slide = entry.target as HTMLElement;
+          const sid = slide.getAttribute('data-id') || '';
+          const idx = parseInt(slide.getAttribute('data-index') || '0', 10);
+          const vid = slide.querySelector('video') as HTMLVideoElement | null;
+
+          if (entry.isIntersecting) {
+            if (sid) {
+              window.history.replaceState(null, '', `/shortz/${sid}`);
+              const s = shorts.find((x) => x.id === sid);
+              if (s?.title) recordWatchKeywords(s.title, false);
+            }
+            if (vid) {
+              if (!vid.getAttribute('src')) {
+                let urls: string[] = [];
+                try { urls = JSON.parse(vid.getAttribute('data-urls') || '[]') || []; } catch {}
+                const urlIdx = parseInt(vid.getAttribute('data-url-idx') || '0', 10) || 0;
+                if (urls[urlIdx]) {
+                  vid.src = urls[urlIdx];
+                  vid.load();
+                }
+              }
+              vid.play().catch(() => {});
+            }
+            if (idx >= shorts.length - 3 && hasMore && !loadingMore) {
+              loadMoreShorts();
+            }
+          } else if (vid) {
+            vid.pause();
+          }
+        });
+      },
+      { root: container, threshold: 0.5 }
+    );
+
+    async function loadMoreShorts() {
+      if (loadingMore || !hasMore || !container) return;
+      loadingMore = true;
+      currentPage += 1;
+      try {
+        const res = await fetch(`/api/shortz?page=${currentPage}&age=${age}`);
+        if (res.ok) {
+          const data: any = await res.json();
+          const more: any[] = Array.isArray(data?.shorts) ? data.shorts : [];
+          if (more.length < 10) hasMore = false;
+          for (const s of more) {
+            if (shorts.some((x) => x.id === s.id)) continue;
+            const index = shorts.length;
+            shorts.push(s);
+            const temp = document.createElement('div');
+            temp.innerHTML = renderShortCardHtml(s, index);
+            const slideEl = temp.firstElementChild as HTMLElement | null;
+            if (slideEl) {
+              container.appendChild(slideEl);
+              bindSlideEvents(slideEl);
+              observer.observe(slideEl);
+            }
+          }
+        }
+      } catch {}
+      loadingMore = false;
+    }
+
+    if (container && shorts.length > 0) {
+      container.innerHTML = shorts.map((s, idx) => renderShortCardHtml(s, idx)).join('');
+      bindSlideEvents(container);
+      container.querySelectorAll('[data-short-slide]').forEach((el) => observer.observe(el));
+    }
+
+    // ---------------- Shortz Comments & Giphy ----------------
+    const GIPHY_API_KEY = 'lGom054jBZqj8cveSo8xkeZgIB2p4NBj';
+    const commentsModal = document.getElementById('ptube-shortz-comments-modal');
+    const commentsGate = document.getElementById('ptube-shortz-comments-gate');
+    const commentsBody = document.getElementById('ptube-shortz-comments-body');
+    const commentsListEl = document.getElementById('ptube-shortz-comments-list');
+    const commentsCountEl = document.getElementById('ptube-shortz-comments-count');
+    const commentInputEl = document.getElementById('ptube-shortz-comment-input') as HTMLInputElement | null;
+    const commentSendBtn = document.getElementById('ptube-shortz-comment-send') as HTMLButtonElement | null;
+    const gifPreviewEl = document.getElementById('ptube-shortz-gif-preview');
+    const gifPreviewImg = document.getElementById('ptube-shortz-gif-img') as HTMLImageElement | null;
+    const giphyModal = document.getElementById('ptube-shortz-giphy-modal');
+    const giphySearch = document.getElementById('ptube-shortz-giphy-search') as HTMLInputElement | null;
+    const giphyGrid = document.getElementById('ptube-shortz-giphy-grid');
+
+    let activeCommentShortId = '';
+    let activeCommentAuthorId = '';
+    let activeCommentToken = '';
+    let activeUserPauthId = '';
+    let shortzComments: any[] = [];
+    let selectedShortzGif: string | null = null;
+    let giphyTimer: any = null;
+
+    document.getElementById('ptube-shortz-comments-close')?.addEventListener('click', () => commentsModal?.classList.add('hidden'));
+    document.getElementById('ptube-shortz-comments-backdrop')?.addEventListener('click', () => commentsModal?.classList.add('hidden'));
+    document.getElementById('ptube-shortz-comments-signin')?.addEventListener('click', () => signInWithPAuth());
+    document.getElementById('ptube-shortz-giphy-close')?.addEventListener('click', () => giphyModal?.classList.add('hidden'));
+    giphyModal?.addEventListener('click', (e) => { if (e.target === giphyModal) giphyModal.classList.add('hidden'); });
+
+    function setShortzGif(url: string | null) {
+      selectedShortzGif = url;
+      if (url && gifPreviewEl && gifPreviewImg) {
+        gifPreviewImg.src = url;
+        gifPreviewEl.classList.remove('hidden');
+        gifPreviewEl.classList.add('block');
+      } else if (gifPreviewEl) {
+        gifPreviewEl.classList.add('hidden');
+        gifPreviewEl.classList.remove('block');
+        if (gifPreviewImg) gifPreviewImg.removeAttribute('src');
+      }
+    }
+
+    document.getElementById('ptube-shortz-gif-clear')?.addEventListener('click', () => setShortzGif(null));
+    document.getElementById('ptube-shortz-gif-btn')?.addEventListener('click', () => {
+      giphyModal?.classList.remove('hidden');
+      if (giphySearch) { giphySearch.value = ''; giphySearch.focus(); }
+      loadShortzGifs('');
+    });
+    giphySearch?.addEventListener('input', () => {
+      clearTimeout(giphyTimer);
+      giphyTimer = setTimeout(() => loadShortzGifs(giphySearch.value.trim()), 300);
+    });
+
+    async function loadShortzGifs(q: string) {
+      if (!giphyGrid) return;
+      giphyGrid.innerHTML = '<div class="col-span-full text-center text-xs text-gray-400 py-8">Loading GIFs...</div>';
+      try {
+        const endpoint = q
+          ? `https://api.giphy.com/v1/gifs/search?api_key=${GIPHY_API_KEY}&q=${encodeURIComponent(q)}&limit=24&rating=g`
+          : `https://api.giphy.com/v1/gifs/trending?api_key=${GIPHY_API_KEY}&limit=24&rating=g`;
+        const res = await fetch(endpoint);
+        const data: any = await res.json();
+        const items: any[] = data?.data || [];
+        giphyGrid.innerHTML = items.length
+          ? items
+              .map((g) => {
+                const thumb = g?.images?.fixed_width_small?.url || g?.images?.fixed_height?.url || '';
+                const full = g?.images?.fixed_height?.url || g?.images?.original?.url || thumb;
+                return `<button type="button" data-pick-sgif="${escapeHtml(full)}" class="rounded-lg overflow-hidden bg-[#181818] hover:ring-2 hover:ring-blue-500 aspect-video w-full cursor-pointer">
+                  <img src="${escapeHtml(thumb)}" alt="" class="w-full h-full object-cover" loading="lazy" />
+                </button>`;
+              })
+              .join('')
+          : '<div class="col-span-full text-center text-xs text-gray-400 py-8">No GIFs found.</div>';
+
+        giphyGrid.querySelectorAll('[data-pick-sgif]').forEach((b) => {
+          b.addEventListener('click', () => {
+            setShortzGif(b.getAttribute('data-pick-sgif') || null);
+            giphyModal?.classList.add('hidden');
+          });
+        });
+      } catch {
+        giphyGrid.innerHTML = '<div class="col-span-full text-center text-xs text-red-400 py-8">Failed to load GIFs.</div>';
+      }
+    }
+
+    function fmtCompactTime(dateStr: string): string {
+      if (!dateStr) return '';
+      try {
+        const diffSec = Math.max(0, Math.floor((Date.now() - new Date(dateStr).getTime()) / 1000));
+        if (diffSec < 60) return 'now';
+        const diffMin = Math.floor(diffSec / 60);
+        if (diffMin < 60) return `${diffMin}m`;
+        const diffHr = Math.floor(diffMin / 60);
+        if (diffHr < 24) return `${diffHr}h`;
+        const diffDays = Math.floor(diffHr / 24);
+        if (diffDays < 7) return `${diffDays}d`;
+        const diffWeeks = Math.floor(diffDays / 7);
+        if (diffWeeks < 52) return `${diffWeeks}w`;
+        return `${Math.floor(diffWeeks / 52)}y`;
+      } catch {
+        return '';
+      }
+    }
+
+    function renderShortzComments() {
+      if (!commentsListEl) return;
+      if (commentsCountEl) commentsCountEl.textContent = String(shortzComments.length);
+      const top = shortzComments.filter((c) => !c.commentId);
+      if (!top.length) {
+        commentsListEl.innerHTML = '<div class="text-sm text-gray-400 text-center py-8">No comments yet. Be the first!</div>';
+        return;
+      }
+
+      const thumbSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>';
+      const trashSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>';
+
+      commentsListEl.innerHTML = [...top]
+        .reverse()
+        .map((c) => {
+          const u = c.user || c.User || {};
+          const name = u.name || u.username || 'User';
+          const av = u.avatar || u.image || `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=random`;
+          const isAuthor = Boolean(activeCommentAuthorId && c.userId === activeCommentAuthorId);
+          const canDel = Boolean(activeUserPauthId && (c.userId === activeUserPauthId || activeCommentAuthorId === activeUserPauthId));
+          const likes = Number(c.like ?? c.likes ?? 0) || 0;
+          return `
+            <div class="flex gap-3">
+              <img src="${escapeHtml(av)}" alt="" class="w-8 h-8 rounded-full object-cover shrink-0 bg-[#272727]" />
+              <div class="flex-1 min-w-0">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="text-xs font-semibold text-white">${escapeHtml(name)}</span>
+                    ${isAuthor ? '<span class="text-[10px] bg-blue-600 text-white font-bold px-1.5 py-0.5 rounded">Author</span>' : ''}
+                    <span class="text-[11px] text-gray-400">• ${escapeHtml(fmtCompactTime(c.created_at))}</span>
+                  </div>
+                  ${canDel ? `<button type="button" data-s-del="${escapeHtml(c.id)}" class="text-gray-400 hover:text-red-400 p-1 cursor-pointer">${trashSvg}</button>` : ''}
+                </div>
+                ${c.content ? `<p class="text-sm text-gray-100 mt-1 whitespace-pre-wrap break-words">${escapeHtml(c.content)}</p>` : ''}
+                ${c.gif ? `<img src="${escapeHtml(c.gif)}" alt="GIF" class="mt-2 max-h-36 rounded-xl border border-[#333] object-contain" />` : ''}
+                <div class="mt-1.5 flex items-center gap-3">
+                  <button type="button" data-s-like="${escapeHtml(c.id)}" class="text-xs text-gray-400 hover:text-blue-400 inline-flex items-center gap-1 cursor-pointer">
+                    ${thumbSvg}
+                    <span>${likes > 0 ? likes : 'Like'}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+
+      commentsListEl.querySelectorAll('[data-s-like]').forEach((b) => {
+        b.addEventListener('click', async () => {
+          const cid = b.getAttribute('data-s-like');
+          if (!cid || !activeCommentToken) return;
+          const res = await fetch('/api/comment', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${activeCommentToken}` },
+            body: JSON.stringify({ action: 'like', commentId: cid }),
+          });
+          if (res.ok) {
+            const d: any = await res.json();
+            shortzComments = shortzComments.map((x) => (x.id === cid ? { ...x, like: d.like } : x));
+            renderShortzComments();
+          }
+        });
+      });
+
+      commentsListEl.querySelectorAll('[data-s-del]').forEach((b) => {
+        b.addEventListener('click', async () => {
+          const cid = b.getAttribute('data-s-del');
+          if (!cid || !activeCommentToken) return;
+          const res = await fetch(`/api/comment?id=${encodeURIComponent(cid)}`, {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${activeCommentToken}` },
+          });
+          if (res.ok) {
+            shortzComments = shortzComments.filter((x) => x.id !== cid && x.commentId !== cid);
+            renderShortzComments();
+          }
+        });
+      });
+    }
+
+    async function openShortComments(shortId: string) {
+      activeCommentShortId = shortId;
+      const item = shorts.find((x) => x.id === shortId);
+      activeCommentAuthorId = item?.userId || '';
+      setShortzGif(null);
+      if (commentInputEl) commentInputEl.value = '';
+      commentsModal?.classList.remove('hidden');
+
+      const session = sb ? (await sb.auth.getSession()).data?.session : null;
+      if (!session?.access_token) {
+        commentsGate?.classList.remove('hidden');
+        commentsBody?.classList.add('hidden');
+        commentsBody?.classList.remove('flex');
+        if (commentsCountEl) commentsCountEl.textContent = '';
+        return;
+      }
+
+      activeCommentToken = session.access_token;
+      const meta: any = session.user?.user_metadata || {};
+      activeUserPauthId = meta.sub || meta.pauth_id || session.user?.id || '';
+      commentsGate?.classList.add('hidden');
+      commentsBody?.classList.remove('hidden');
+      commentsBody?.classList.add('flex');
+      if (commentsListEl) commentsListEl.innerHTML = '<div class="text-sm text-gray-400">Loading comments...</div>';
+
+      try {
+        const res = await fetch(`/api/comments?id=${encodeURIComponent(shortId)}`, {
+          headers: { Authorization: `Bearer ${activeCommentToken}` },
+        });
+        if (res.ok) {
+          const d: any = await res.json();
+          shortzComments = Array.isArray(d?.comments) ? d.comments : [];
+          renderShortzComments();
+        }
+      } catch {}
+    }
+
+    commentSendBtn?.addEventListener('click', async () => {
+      const content = commentInputEl?.value?.trim() || '';
+      if ((!content && !selectedShortzGif) || !activeCommentToken || !activeCommentShortId) return;
+      commentSendBtn.disabled = true;
+      try {
+        const res = await fetch('/api/comment', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${activeCommentToken}` },
+          body: JSON.stringify({ fileId: activeCommentShortId, content, gif: selectedShortzGif }),
+        });
+        if (res.ok) {
+          const d: any = await res.json();
+          if (d?.comment) shortzComments.push(d.comment);
+          if (commentInputEl) commentInputEl.value = '';
+          setShortzGif(null);
+          renderShortzComments();
+        }
+      } catch {}
+      commentSendBtn.disabled = false;
+    });
+  </script>
+</PTubeLayout>

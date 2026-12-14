@@ -1,0 +1,89 @@
+---
+import PTubeLayout from '../../layouts/PTubeLayout.astro';
+---
+<PTubeLayout title="Signing in... - PTube" hideSidebar={true}>
+  <div class="max-w-md mx-auto py-24 px-4 text-center">
+    <div id="ptube-callback-status" class="p-6 rounded-2xl bg-yt-spec-raised-background border border-yt-spec-10-percent-layer">
+      <h1 class="text-lg font-bold text-white mb-2">Completing PAuth Sign-In...</h1>
+      <p class="text-xs text-yt-spec-text-secondary">Please wait while we verify your Pixovia account.</p>
+    </div>
+  </div>
+  <script>
+    import { getPTubeAuthClient } from '../../lib/supabaseClient';
+
+    const statusEl = document.getElementById('ptube-callback-status');
+    const sb = getPTubeAuthClient();
+
+    function getNextPath() {
+      const params = new URLSearchParams(window.location.search);
+      const stored = (() => {
+        try {
+          return sessionStorage.getItem('auth_redirect_next');
+        } catch {
+          return null;
+        }
+      })();
+      const raw = params.get('next') || params.get('redirectUrl') || stored || '/';
+      return raw.startsWith('/') ? raw : '/';
+    }
+
+    async function handleCallback() {
+      if (!sb) {
+        if (statusEl) statusEl.innerHTML = '<p class="text-red-400 text-sm">Auth client not configured.</p>';
+        return;
+      }
+
+      const params = new URLSearchParams(window.location.search);
+      const errParam = params.get('error_description') || params.get('error');
+      if (errParam && errParam.toLowerCase().includes('guest')) {
+        await sb.auth.signOut();
+        if (statusEl) {
+          statusEl.innerHTML = `
+            <p class="text-red-400 font-semibold mb-3">Guest accounts cannot sign in to PTube.</p>
+            <a href="/" class="inline-block px-4 py-2 rounded-full bg-white text-black text-xs font-semibold">Back to Home</a>
+          `;
+        }
+        return;
+      }
+
+      let handled = false;
+      const finish = async (session: any) => {
+        if (handled || !session?.user) return;
+        const user = session.user;
+        const isGuest = Boolean(
+          user.is_anonymous ||
+          user.user_metadata?.is_guest === true ||
+          user.user_metadata?.is_guest === 'true' ||
+          user.app_metadata?.is_guest === true ||
+          user.app_metadata?.is_guest === 'true'
+        );
+        handled = true;
+        if (isGuest) {
+          await sb.auth.signOut();
+          if (statusEl) {
+            statusEl.innerHTML = `
+              <p class="text-red-400 font-semibold mb-3">Guest accounts cannot sign in to PTube.</p>
+              <a href="/" class="inline-block px-4 py-2 rounded-full bg-white text-black text-xs font-semibold">Back to Home</a>
+            `;
+          }
+          return;
+        }
+        try {
+          sessionStorage.removeItem('auth_redirect_next');
+        } catch {}
+        window.location.replace(getNextPath());
+      };
+
+      sb.auth.onAuthStateChange((_event, session) => {
+        if (session?.user) finish(session);
+      });
+
+      const { data: { session } } = await sb.auth.getSession();
+      if (session?.user) {
+        await finish(session);
+      }
+    }
+
+    handleCallback();
+  </script>
+</PTubeLayout>

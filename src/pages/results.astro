@@ -1,0 +1,664 @@
+---
+import PTubeLayout from '../layouts/PTubeLayout.astro';
+import VideoCard from '../components/VideoCard.astro';
+import ShortsCard from '../components/ShortsCard.astro';
+import {
+  fetchSearchServer,
+  fmtDur,
+  getAgeFromRequest,
+  getPTubeEnv,
+  getSearchSourcesFromRequest,
+} from '../lib/ptubeServer';
+
+const env = getPTubeEnv(Astro.locals);
+const age = getAgeFromRequest(Astro.request);
+const sources = getSearchSourcesFromRequest(Astro.request);
+const query = String(Astro.url.searchParams.get('search_query') || '').trim();
+const activeFilter = String(Astro.url.searchParams.get('filter') || 'all').toLowerCase();
+const activeDuration = String(Astro.url.searchParams.get('duration') || 'any').toLowerCase();
+const activeDate = String(Astro.url.searchParams.get('date') || 'any').toLowerCase();
+const activeSort = String(Astro.url.searchParams.get('sort') || 'relevance').toLowerCase();
+
+const { videos, channels, albums, tmdbItems, learnItems, youtubeItems } = query
+  ? await fetchSearchServer(env, {
+      query,
+      age,
+      filter: activeFilter,
+      duration: activeDuration,
+      date: activeDate,
+      sort: activeSort,
+      sources,
+    })
+  : { videos: [], channels: [], albums: [], tmdbItems: [], learnItems: [], youtubeItems: [] };
+
+const filterChips = [
+  { label: 'All', value: 'all' },
+  { label: 'Shortz', value: 'shorts' },
+  { label: 'Videos', value: 'videos' },
+  { label: 'Recently uploaded', value: 'recent' },
+  { label: 'Live', value: 'live' },
+];
+
+const shorts = videos.filter((v) => v.is_shortz);
+const normalVideos = videos.filter((v) => !v.is_shortz);
+
+const showChannels = activeFilter === 'all' || activeFilter === 'recent' || activeFilter === 'users';
+const showAlbums = activeFilter === 'all' || activeFilter === 'recent' || activeFilter === 'albums';
+const showShorts =
+  activeFilter !== 'videos' &&
+  activeFilter !== 'live' &&
+  activeFilter !== 'albums' &&
+  activeFilter !== 'users';
+const showVideos =
+  activeFilter !== 'shorts' && activeFilter !== 'albums' && activeFilter !== 'users';
+
+// Build unified ranked top-20 results (channels, playlists, library videos, TMDB, YouTube long videos, Learn)
+type MixedBlock =
+  | { kind: 'channel'; item: any; score: number }
+  | { kind: 'album'; item: any; score: number }
+  | { kind: 'video'; item: any; score: number }
+  | { kind: 'tmdb'; item: any; score: number }
+  | { kind: 'learn'; item: any; score: number }
+  | { kind: 'youtube'; item: any; score: number };
+
+const rankedPool: MixedBlock[] = [];
+if (showChannels) {
+  channels.forEach((ch, idx) => rankedPool.push({ kind: 'channel', item: ch, score: 110 - idx * 3 }));
+}
+if (showAlbums) {
+  albums.forEach((al, idx) => rankedPool.push({ kind: 'album', item: al, score: 95 - idx * 3 }));
+}
+
+const activeShorts = showShorts ? shorts : [];
+const activeNormals = showVideos ? normalVideos : [];
+
+let initialBlocks: MixedBlock[] = [];
+if (activeFilter !== 'shorts') {
+  const chBlocks: MixedBlock[] = showChannels
+    ? channels.slice(0, 2).map((ch, idx) => ({ kind: 'channel', item: ch, score: 110 - idx * 3 }))
+    : [];
+  const alBlocks: MixedBlock[] = showAlbums
+    ? albums.slice(0, 2).map((al, idx) => ({ kind: 'album', item: al, score: 95 - idx * 3 }))
+    : [];
+  const tmBlocks: MixedBlock[] = tmdbItems
+    .slice(0, 3)
+    .map((t, idx) => ({ kind: 'tmdb', item: t, score: Number(t._score ?? 82 - idx * 2) }));
+  const ytBlocks: MixedBlock[] = youtubeItems
+    .slice(0, 4)
+    .map((y, idx) => ({ kind: 'youtube', item: y, score: Number(y._score ?? 74 - idx * 2) }));
+  const lrBlocks: MixedBlock[] = learnItems
+    .slice(0, 2)
+    .map((l, idx) => ({ kind: 'learn', item: l, score: Number(l._score ?? 58 - idx * 2) }));
+
+  const reserved = [...chBlocks, ...alBlocks, ...tmBlocks, ...ytBlocks, ...lrBlocks];
+  const remainingSlots = Math.max(0, 20 - reserved.length);
+  const libVidBlocks: MixedBlock[] = activeNormals
+    .slice(0, remainingSlots)
+    .map((v, idx) => ({ kind: 'video', item: v, score: Number(v._score ?? 85 - idx) }));
+
+  const combined: MixedBlock[] = [...reserved, ...libVidBlocks];
+
+  // If still under 20 (e.g. Library had few matches), backfill from overflow external items
+  if (combined.length < 20) {
+    const overflowPool: MixedBlock[] = [
+      ...youtubeItems.slice(4).map((y, idx) => ({ kind: 'youtube' as const, item: y, score: Number(y._score ?? 55 - idx) })),
+      ...tmdbItems.slice(3).map((t, idx) => ({ kind: 'tmdb' as const, item: t, score: Number(t._score ?? 52 - idx) })),
+      ...learnItems.slice(2).map((l, idx) => ({ kind: 'learn' as const, item: l, score: Number(l._score ?? 45 - idx) })),
+    ];
+    for (const extra of overflowPool) {
+      if (combined.length >= 20) break;
+      combined.push(extra);
+    }
+  }
+
+  initialBlocks = combined
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 20);
+} else {
+  initialBlocks = [];
+}
+
+// Scroll load-more: Library Shortz only (in batches of 10)
+const shortzBatches: any[][] = [];
+if (activeFilter !== 'shorts') {
+  for (let i = 0; i < activeShorts.length; i += 10) {
+    shortzBatches.push(activeShorts.slice(i, i + 10));
+  }
+}
+
+const totalResults =
+  initialBlocks.length +
+  activeShorts.length;
+---
+<PTubeLayout
+  title={query ? `${query} - Search - PTube` : 'Search - PTube'}
+  description={`Search results for ${query} on PTube.`}
+  searchQuery={query}
+  hideMobileTopbar={true}
+>
+  <!-- Mobile Fixed Search Header (replaces default Topbar on mobile) -->
+  <div class="md:hidden fixed top-0 left-0 right-0 z-[60] bg-[#0f0f0f] px-2 pt-2 pb-1.5 shadow-lg border-b border-[#1e1e1e]">
+    <div class="flex items-center gap-1">
+      <button id="ptube-mobile-back" type="button" class="p-2 text-white shrink-0 cursor-pointer" aria-label="Back">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
+      </button>
+      <form action="/results" method="GET" class="flex flex-1 items-center bg-[#1a1a1a] border border-[#383838] rounded-full px-3 py-1.5 focus-within:border-blue-500 transition-colors">
+        <input
+          id="ptube-mobile-results-input"
+          type="text"
+          name="search_query"
+          value={query}
+          placeholder="Search PTube"
+          class="flex-1 bg-transparent text-white text-sm outline-none placeholder-gray-500"
+        />
+        <button id="ptube-mobile-results-clear" type="button" class={`text-gray-400 ml-1 shrink-0 cursor-pointer ${query ? '' : 'hidden'}`} aria-label="Clear">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </form>
+      <div class="relative">
+        <button id="ptube-mobile-more-btn" type="button" class="p-2 text-white shrink-0 cursor-pointer" aria-label="More">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+        </button>
+        <div id="ptube-mobile-more-menu" class="hidden absolute right-0 top-11 w-52 bg-[#282828] rounded-xl shadow-2xl border border-[#383838] py-1 z-50">
+          <button id="ptube-mobile-open-filters" type="button" class="w-full text-left px-4 py-3 text-white text-sm hover:bg-[#3f3f3f] cursor-pointer">
+            Search filters
+          </button>
+        </div>
+      </div>
+    </div>
+    <div class="flex items-center gap-2 overflow-x-auto no-scrollbar mt-2 pb-0.5">
+      {filterChips.map((chip) => {
+        const isActive = activeFilter === chip.value;
+        const href = `/results?search_query=${encodeURIComponent(query)}&filter=${chip.value}`;
+        return (
+          <a
+            href={href}
+            class={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors border shrink-0 ${
+              isActive
+                ? 'bg-white text-black border-white'
+                : 'bg-transparent text-white border-[#444] hover:border-[#888]'
+            }`}
+          >
+            {chip.label}
+          </a>
+        );
+      })}
+    </div>
+  </div>
+
+  <div class="max-w-5xl mx-auto px-3 md:px-6 pt-[96px] md:pt-4 pb-20">
+    <!-- Desktop Filter Chips + Filters Modal Trigger -->
+    <div class="hidden md:flex items-center justify-between gap-3 pb-3 border-b border-[#1e1e1e] mb-2">
+      <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+        {filterChips.map((chip) => {
+          const isActive = activeFilter === chip.value;
+          const href = `/results?search_query=${encodeURIComponent(query)}&filter=${chip.value}`;
+          return (
+            <a
+              href={href}
+              class={`px-3 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition-colors border shrink-0 ${
+                isActive
+                  ? 'bg-white text-black border-white'
+                  : 'bg-transparent text-white border-[#444] hover:border-[#888]'
+              }`}
+            >
+              {chip.label}
+            </a>
+          );
+        })}
+      </div>
+
+      <button
+        id="ptube-open-filter-modal"
+        type="button"
+        class="flex items-center gap-2 px-4 py-1.5 rounded-full border border-[#444] text-gray-300 hover:border-white hover:text-white text-sm whitespace-nowrap shrink-0 transition-colors bg-transparent cursor-pointer"
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+        <span>Filters</span>
+      </button>
+    </div>
+
+    {!query ? (
+      <p class="text-yt-spec-text-secondary py-16 text-center">Enter a search term above to search PTube.</p>
+    ) : totalResults === 0 ? (
+      <div class="py-16 text-center text-yt-spec-text-secondary">
+        <div class="text-5xl mb-3">🔍</div>
+        <p class="text-base font-medium text-white mb-1">No results for "{query}"</p>
+        <p class="text-xs">Try different keywords or adjust your filters.</p>
+      </div>
+    ) : activeFilter === 'shorts' ? (
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-x-3 sm:gap-x-4 gap-y-4 sm:gap-y-8 mt-4">
+        {activeShorts.map((s) => (
+          <ShortsCard short={s} />
+        ))}
+      </div>
+    ) : (
+      <div class="flex flex-col gap-1">
+        <div class="flex flex-col gap-1">
+          {initialBlocks.map((block) => {
+              if (block.kind === 'channel') {
+                const ch = block.item;
+                const chName = ch.name || 'Pixovia User';
+                const chImg = ch.image || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(chName)}`;
+                return (
+                  <div class="py-2.5 flex items-center justify-between gap-4 border-b border-[#1e1e1e]">
+                    <a href={`/user/${ch.id}`} class="flex items-center gap-3 min-w-0 flex-1 group">
+                      <img src={chImg} alt={chName} class="w-12 h-12 md:w-14 md:h-14 rounded-full object-cover bg-[#272727] shrink-0" />
+                      <div class="min-w-0">
+                        <h3 class="text-white font-semibold text-sm md:text-base group-hover:text-blue-400 truncate">{chName}</h3>
+                        <p class="text-gray-400 text-xs mt-0.5">
+                          {ch.username ? `@${ch.username} · ` : ''}Channel
+                        </p>
+                      </div>
+                    </a>
+                    <button
+                      type="button"
+                      data-sub-channel={ch.id}
+                      data-sub-channel-name={chName}
+                      data-sub-channel-avatar={chImg}
+                      class="px-4 py-1.5 rounded-full bg-white text-black hover:bg-gray-200 text-xs font-semibold shrink-0 cursor-pointer"
+                    >
+                      Subscribe
+                    </button>
+                  </div>
+                );
+              }
+
+              if (block.kind === 'album') {
+                const album = block.item;
+                return (
+                  <a href={`/playlist?list=${album.id}`} class="py-2 flex gap-3 border-b border-[#1e1e1e] group">
+                    <div class="w-36 sm:w-44 aspect-video bg-[#272727] rounded-lg overflow-hidden shrink-0 relative flex items-center justify-center">
+                      {album.thumbnail ? (
+                        <img src={album.thumbnail} alt={album.name} class="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                      ) : (
+                        <span class="text-3xl">🎬</span>
+                      )}
+                      <div class="absolute bottom-1 right-1 bg-black/80 text-white text-[10px] px-1.5 py-0.5 rounded flex items-center gap-1">
+                        ≡ {album.fileCount || 0} videos
+                      </div>
+                    </div>
+                    <div class="flex-1 min-w-0 py-0.5">
+                      <h3 class="text-white font-semibold line-clamp-2 mb-0.5 group-hover:text-blue-400 text-sm">{album.name}</h3>
+                      <p class="text-gray-400 text-[11px]">{album.User?.name || 'Pixovia'} · Playlist</p>
+                      <p class="text-blue-400 text-xs mt-1">View full playlist</p>
+                    </div>
+                  </a>
+                );
+              }
+
+              if (block.kind === 'tmdb') {
+                const t = block.item;
+                return (
+                  <a href={t.url} class="py-2.5 flex gap-3 border-b border-[#1e1e1e] group">
+                    <div class="w-24 sm:w-28 aspect-[2/3] bg-[#272727] rounded-lg overflow-hidden shrink-0">
+                      {t.poster ? (
+                        <img src={t.poster} alt={t.title} class="w-full h-full object-cover group-hover:scale-105 transition-transform" loading="lazy" />
+                      ) : (
+                        <div class="w-full h-full flex items-center justify-center text-gray-500 text-xs">TMDB</div>
+                      )}
+                    </div>
+                    <div class="flex-1 min-w-0 py-0.5">
+                      <div class="flex items-center gap-2 mb-1">
+                        <span class="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-600/20 text-emerald-400">
+                          TMDB • {t.mediaType === 'tv' ? 'TV' : 'Movie'}
+                        </span>
+                        {t.year && <span class="text-xs text-gray-400">{t.year}</span>}
+                        {t.rating && t.rating !== '0.0' && <span class="text-xs text-amber-400 font-semibold">★ {t.rating}</span>}
+                      </div>
+                      <h3 class="text-white font-semibold text-sm sm:text-base line-clamp-2 group-hover:text-blue-400">{t.title}</h3>
+                      {t.overview && <p class="text-gray-400 text-xs mt-1 line-clamp-2">{t.overview}</p>}
+                    </div>
+                  </a>
+                );
+              }
+
+              if (block.kind === 'youtube') {
+                const y = block.item;
+                const ytDur = !y.isLive ? fmtDur(y.duration) : '';
+                return (
+                  <a href={y.url} class="py-2.5 flex gap-3 border-b border-[#1e1e1e] group">
+                    <div class="w-36 sm:w-48 aspect-video bg-[#272727] rounded-lg overflow-hidden shrink-0 relative">
+                      {y.thumbnail && (
+                        <img src={y.thumbnail} alt={y.title} class="w-full h-full object-cover group-hover:scale-105 transition-transform" loading="lazy" />
+                      )}
+                      {y.isLive ? (
+                        <span class="absolute bottom-1.5 right-1.5 bg-red-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded uppercase">
+                          LIVE
+                        </span>
+                      ) : ytDur ? (
+                        <span class="absolute bottom-1.5 right-1.5 bg-black/85 text-white text-[11px] font-medium px-1.5 py-0.5 rounded">
+                          {ytDur}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div class="flex-1 min-w-0 py-0.5">
+                      <h3 class="text-white font-semibold text-sm sm:text-base line-clamp-2 group-hover:text-blue-400">{y.title}</h3>
+                      <div class="flex items-center gap-1.5 mt-1.5 text-gray-400 text-xs">
+                        <svg viewBox="0 0 24 24" class="w-4 h-4 shrink-0" fill="#FF0000" aria-label="YouTube">
+                          <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/>
+                        </svg>
+                        <span class="truncate">{y.channelTitle}</span>
+                        {y.isLive && (
+                          <span class="px-1.5 py-0.5 rounded bg-red-600/20 text-red-400 text-[10px] font-bold uppercase shrink-0">
+                            Live
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </a>
+                );
+              }
+
+              if (block.kind === 'learn') {
+                const l = block.item;
+                const lecDur = fmtDur(l.duration);
+                return (
+                  <a href={l.url} class="py-2.5 flex gap-3 border-b border-[#1e1e1e] group">
+                    <div class="w-36 sm:w-48 aspect-video bg-[#272727] rounded-lg overflow-hidden shrink-0 relative flex items-center justify-center">
+                      {l.thumbnail ? (
+                        <img src={l.thumbnail} alt={l.title} class="w-full h-full object-cover group-hover:scale-105 transition-transform" loading="lazy" />
+                      ) : (
+                        <span class="text-xs text-blue-400 font-bold">Pixovia Learn</span>
+                      )}
+                      {lecDur && (
+                        <span class="absolute bottom-1.5 right-1.5 bg-black/85 text-white text-[11px] font-medium px-1.5 py-0.5 rounded">
+                          {lecDur}
+                        </span>
+                      )}
+                    </div>
+                    <div class="flex-1 min-w-0 py-0.5">
+                      <h3 class="text-white font-semibold text-sm sm:text-base line-clamp-2 group-hover:text-blue-400">{l.title}</h3>
+                      <div class="flex items-center gap-1.5 mt-1.5 text-gray-400 text-xs">
+                        <img src="https://learn.pixovia.workers.dev/apple-touch-icon.png" alt="Pixovia Learn" class="w-4 h-4 rounded-sm object-cover shrink-0" />
+                        <span>Pixovia Learn</span>
+                      </div>
+                    </div>
+                  </a>
+                );
+              }
+
+              return <VideoCard video={block.item} isGrid={false} />;
+            })}
+        </div>
+
+        {/* Scroll Load-More: Library Shortz Only */}
+        {shortzBatches.map((batch, batchIdx) => (
+          <div data-result-batch={batchIdx} class="hidden py-4 border-b border-[#1e1e1e] w-full">
+            {batchIdx === 0 && (
+              <div class="flex items-center gap-2 mb-3 px-1">
+                <svg viewBox="0 0 24 24" fill="#ff0000" class="w-5 h-5"><path d="M17.77,10.32l-1.2-.5L18,9.06a3.74,3.74,0,0,0-3.5-6.62L6,6.94a3.74,3.74,0,0,0,.23,6.74l1.2.49L6,14.93a3.75,3.75,0,0,0,3.5,6.63l8.5-4.5a3.74,3.74,0,0,0-.23-6.74Z" /></svg>
+                <h2 class="text-white font-bold text-lg">Shortz from Library</h2>
+              </div>
+            )}
+            <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
+              {batch.map((s) => (
+                <ShortsCard short={s} />
+              ))}
+            </div>
+          </div>
+        ))}
+        {shortzBatches.length > 0 && (
+          <div id="ptube-results-sentinel" class="py-4 text-center text-xs text-gray-400">
+            Scroll for Shortz...
+          </div>
+        )}
+      </div>
+    )}
+  </div>
+
+  <!-- Search Filters Modal (all 5 filter groups like ptube-old) -->
+  <div id="ptube-filter-modal" class="hidden fixed inset-0 z-[200] flex items-center justify-center bg-black/60 backdrop-blur-sm">
+    <form
+      id="ptube-filter-form"
+      action="/results"
+      method="GET"
+      class="bg-[#282828] rounded-2xl shadow-2xl w-full max-w-2xl mx-4 p-6"
+    >
+      <input type="hidden" name="search_query" value={query} />
+      <input type="hidden" name="filter" id="ptube-f-filter" value={activeFilter} />
+      <input type="hidden" name="duration" id="ptube-f-duration" value={activeDuration} />
+      <input type="hidden" name="date" id="ptube-f-date" value={activeDate} />
+      <input type="hidden" name="sort" id="ptube-f-sort" value={activeSort} />
+
+      <div class="flex items-center justify-between mb-6">
+        <h2 class="text-white font-bold text-lg">Search filters</h2>
+        <button id="ptube-close-filter-modal" type="button" class="text-gray-400 hover:text-white p-1 cursor-pointer">✕</button>
+      </div>
+
+      <div class="grid grid-cols-2 sm:grid-cols-5 gap-4 border-t border-[#383838] pt-4 text-sm">
+        <div>
+          <h3 class="text-gray-400 text-[11px] uppercase tracking-wider font-semibold mb-3">TYPE</h3>
+          {[
+            { label: 'Videos', value: 'videos' },
+            { label: 'Shortz', value: 'shorts' },
+            { label: 'Users', value: 'users' },
+            { label: 'Playlists', value: 'albums' },
+          ].map((opt) => (
+            <button
+              type="button"
+              data-f-group="filter"
+              data-f-val={opt.value}
+              class={`block text-left py-1.5 w-full hover:text-white cursor-pointer ${activeFilter === opt.value ? 'text-blue-400 font-semibold' : 'text-gray-300'}`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
+        <div>
+          <h3 class="text-gray-400 text-[11px] uppercase tracking-wider font-semibold mb-3">DURATION</h3>
+          {[
+            { label: 'Under 3 minutes', value: 'short' },
+            { label: '3–20 minutes', value: 'medium' },
+            { label: 'Over 20 minutes', value: 'long' },
+          ].map((opt) => (
+            <button
+              type="button"
+              data-f-group="duration"
+              data-f-val={opt.value}
+              class={`block text-left py-1.5 w-full hover:text-white cursor-pointer ${activeDuration === opt.value ? 'text-blue-400 font-semibold' : 'text-gray-300'}`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
+        <div>
+          <h3 class="text-gray-400 text-[11px] uppercase tracking-wider font-semibold mb-3">UPLOAD DATE</h3>
+          {[
+            { label: 'Today', value: 'today' },
+            { label: 'This week', value: 'week' },
+            { label: 'This month', value: 'month' },
+            { label: 'This year', value: 'year' },
+          ].map((opt) => (
+            <button
+              type="button"
+              data-f-group="date"
+              data-f-val={opt.value}
+              class={`block text-left py-1.5 w-full hover:text-white cursor-pointer ${activeDate === opt.value ? 'text-blue-400 font-semibold' : 'text-gray-300'}`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
+        <div>
+          <h3 class="text-gray-400 text-[11px] uppercase tracking-wider font-semibold mb-3">FEATURES</h3>
+          <button
+            type="button"
+            data-f-group="filter"
+            data-f-val="live"
+            class={`block text-left py-1.5 w-full hover:text-white cursor-pointer ${activeFilter === 'live' ? 'text-blue-400 font-semibold' : 'text-gray-300'}`}
+          >
+            Live
+          </button>
+        </div>
+
+        <div>
+          <h3 class="text-gray-400 text-[11px] uppercase tracking-wider font-semibold mb-3">PRIORITISE</h3>
+          {[
+            { label: 'Relevance', value: 'relevance' },
+            { label: 'Popularity', value: 'popularity' },
+          ].map((opt) => (
+            <button
+              type="button"
+              data-f-group="sort"
+              data-f-val={opt.value}
+              class={`block text-left py-1.5 w-full hover:text-white cursor-pointer ${activeSort === opt.value ? 'text-blue-400 font-semibold' : 'text-gray-300'}`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div class="flex justify-end gap-3 mt-6 pt-4 border-t border-[#383838]">
+        <a
+          href={`/results?search_query=${encodeURIComponent(query)}`}
+          class="px-4 py-2 rounded-full text-xs font-semibold text-gray-300 hover:text-white"
+        >
+          Reset
+        </a>
+        <button
+          type="submit"
+          class="px-5 py-2 rounded-full bg-white text-black hover:bg-gray-200 text-xs font-semibold cursor-pointer"
+        >
+          Apply
+        </button>
+      </div>
+    </form>
+  </div>
+
+  <script>
+    const openBtn = document.getElementById('ptube-open-filter-modal');
+    const closeBtn = document.getElementById('ptube-close-filter-modal');
+    const modal = document.getElementById('ptube-filter-modal');
+
+    openBtn?.addEventListener('click', () => modal?.classList.remove('hidden'));
+    closeBtn?.addEventListener('click', () => modal?.classList.add('hidden'));
+    modal?.addEventListener('click', (e) => {
+      if (e.target === modal) modal.classList.add('hidden');
+    });
+
+    // Filter modal interactive selection
+    const hiddenInputs: Record<string, HTMLInputElement | null> = {
+      filter: document.getElementById('ptube-f-filter') as HTMLInputElement | null,
+      duration: document.getElementById('ptube-f-duration') as HTMLInputElement | null,
+      date: document.getElementById('ptube-f-date') as HTMLInputElement | null,
+      sort: document.getElementById('ptube-f-sort') as HTMLInputElement | null,
+    };
+
+    document.querySelectorAll('[data-f-group]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const group = (btn as HTMLElement).getAttribute('data-f-group') || '';
+        const val = (btn as HTMLElement).getAttribute('data-f-val') || '';
+        const inp = hiddenInputs[group];
+        if (!inp) return;
+
+        const defaultVal = group === 'filter' ? 'all' : group === 'sort' ? 'relevance' : 'any';
+        inp.value = inp.value === val ? defaultVal : val;
+
+        document.querySelectorAll(`[data-f-group="${group}"]`).forEach((b) => {
+          const bVal = (b as HTMLElement).getAttribute('data-f-val');
+          const active = bVal === inp.value;
+          b.className = `block text-left py-1.5 w-full hover:text-white cursor-pointer ${
+            active ? 'text-blue-400 font-semibold' : 'text-gray-300'
+          }`;
+        });
+      });
+    });
+
+    // Mobile results header controls
+    document.getElementById('ptube-mobile-back')?.addEventListener('click', () => {
+      if (window.history.length > 1) window.history.back();
+      else window.location.assign('/');
+    });
+
+    const mobileInput = document.getElementById('ptube-mobile-results-input') as HTMLInputElement | null;
+    const mobileClear = document.getElementById('ptube-mobile-results-clear');
+    mobileInput?.addEventListener('input', () => {
+      if (!mobileClear) return;
+      mobileClear.classList.toggle('hidden', !mobileInput.value);
+    });
+    mobileClear?.addEventListener('click', () => {
+      if (mobileInput) {
+        mobileInput.value = '';
+        mobileInput.focus();
+      }
+      mobileClear.classList.add('hidden');
+    });
+
+    const moreBtn = document.getElementById('ptube-mobile-more-btn');
+    const moreMenu = document.getElementById('ptube-mobile-more-menu');
+    moreBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      moreMenu?.classList.toggle('hidden');
+    });
+    document.addEventListener('click', () => moreMenu?.classList.add('hidden'));
+    document.getElementById('ptube-mobile-open-filters')?.addEventListener('click', () => {
+      moreMenu?.classList.add('hidden');
+      modal?.classList.remove('hidden');
+    });
+
+    // Reveal Library Shortz batches on scroll
+    const sentinel = document.getElementById('ptube-results-sentinel');
+    if (sentinel) {
+      let nextBatch = 0;
+      const obs = new IntersectionObserver((entries) => {
+        if (!entries[0]?.isIntersecting) return;
+        const batchEl = document.querySelector(`[data-result-batch="${nextBatch}"]`);
+        if (batchEl) {
+          batchEl.classList.remove('hidden');
+          nextBatch++;
+          if (!document.querySelector(`[data-result-batch="${nextBatch}"]`)) {
+            sentinel.remove();
+            obs.disconnect();
+          }
+        } else {
+          sentinel.remove();
+          obs.disconnect();
+        }
+      }, { rootMargin: '200px' });
+      obs.observe(sentinel);
+    }
+
+    // Local subscription toggle on channel cards (stores channel userId)
+    document.querySelectorAll('[data-sub-channel]').forEach((btn) => {
+      const chId = (btn as HTMLElement).getAttribute('data-sub-channel') || '';
+      const chName = (btn as HTMLElement).getAttribute('data-sub-channel-name') || '';
+      const chAvatar = (btn as HTMLElement).getAttribute('data-sub-channel-avatar') || '';
+      function syncLabel() {
+        try {
+          const prefs = JSON.parse(localStorage.getItem('ptube_user_prefs') || '{}');
+          const subs: string[] = Array.isArray(prefs.subscribedChannels) ? prefs.subscribedChannels : [];
+          const isSub = subs.includes(chId) || (chName && subs.includes(chName));
+          btn.textContent = isSub ? 'Subscribed' : 'Subscribe';
+          btn.className = isSub
+            ? 'px-4 py-2 rounded-full bg-[#272727] text-white hover:bg-[#383838] text-xs font-semibold shrink-0 cursor-pointer'
+            : 'px-4 py-2 rounded-full bg-white text-black hover:bg-gray-200 text-xs font-semibold shrink-0 cursor-pointer';
+        } catch {}
+      }
+      syncLabel();
+      btn.addEventListener('click', () => {
+        try {
+          const prefs = JSON.parse(localStorage.getItem('ptube_user_prefs') || '{}');
+          let subs: string[] = Array.isArray(prefs.subscribedChannels) ? prefs.subscribedChannels : [];
+          const meta = prefs.subscribedChannelMeta || {};
+          const wasSub = subs.includes(chId) || (chName && subs.includes(chName));
+          if (wasSub) {
+            subs = subs.filter((s) => s !== chId && s !== chName);
+          } else {
+            subs.push(chId);
+            if (chName) meta[chId] = { name: chName, image: chAvatar };
+          }
+          prefs.subscribedChannels = Array.from(new Set(subs));
+          prefs.subscribedChannelMeta = meta;
+          localStorage.setItem('ptube_user_prefs', JSON.stringify(prefs));
+          window.dispatchEvent(new CustomEvent('ptube-subs-updated'));
+          syncLabel();
+        } catch {}
+      });
+    });
+  </script>
+</PTubeLayout>

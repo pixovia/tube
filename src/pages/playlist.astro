@@ -1,0 +1,762 @@
+---
+import PTubeLayout from '../layouts/PTubeLayout.astro';
+import {
+  fetchPlaylistServer,
+  fmtDur,
+  formatCount,
+  getAgeFromRequest,
+  getPTubeEnv,
+  timeAgo,
+} from '../lib/ptubeServer';
+
+const env = getPTubeEnv(Astro.locals);
+const age = getAgeFromRequest(Astro.request);
+const listId = Astro.url.searchParams.get('list') || Astro.url.searchParams.get('id') || '';
+
+const isSystemOrLocal = listId === 'watch_later' || listId === 'liked_videos';
+const serverData =
+  listId && !isSystemOrLocal
+    ? await fetchPlaylistServer(env, listId, age)
+    : { playlist: null, videos: [] };
+
+const dbPlaylist = serverData.playlist;
+const dbVideos = serverData.videos || [];
+const pageTitle = dbPlaylist?.name
+  ? `${dbPlaylist.name} - PTube`
+  : listId === 'watch_later'
+    ? 'Watch Later - PTube'
+    : listId === 'liked_videos'
+      ? 'Liked Videos - PTube'
+      : 'Playlists - PTube';
+---
+<PTubeLayout title={pageTitle} description={dbPlaylist?.description || 'Browse and manage your playlists on PTube.'}>
+  {listId && dbPlaylist ? (
+    <!-- Server-Rendered DB Playlist View -->
+    <div id="ptube-db-playlist-page" data-playlist-id={dbPlaylist.id} class="flex flex-col md:flex-row min-h-[calc(100vh-56px)] bg-[#0f0f0f]">
+      <!-- Desktop Left Sidebar -->
+      <div class="hidden md:flex flex-col w-[340px] lg:w-[360px] shrink-0 p-6 bg-gradient-to-b from-[#2a2a2a] to-[#0f0f0f] md:sticky md:top-14 md:h-[calc(100vh-56px)] overflow-y-auto">
+        <div class="aspect-video w-full rounded-xl overflow-hidden bg-black/40 mb-5 shadow-xl relative group">
+          {dbVideos[0]?.thumbnail ? (
+            <img src={dbVideos[0].thumbnail} alt={dbPlaylist.name} class="w-full h-full object-cover" />
+          ) : (
+            <div class="w-full h-full flex items-center justify-center text-white/20">
+              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                <path d="M21 15V6M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM12 12H3M16 6H3M12 18H3" />
+              </svg>
+            </div>
+          )}
+          {dbVideos.length > 0 && (
+            <a
+              href={dbVideos[0].is_shortz ? `/shortz/${dbVideos[0].id}?list=${dbPlaylist.id}` : `/watch?v=${dbVideos[0].id}&list=${dbPlaylist.id}`}
+              class="absolute inset-0 bg-black/45 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+            >
+              <div class="flex items-center gap-2 bg-black/85 px-4 py-2 rounded-full text-white text-sm font-semibold">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+                Play all
+              </div>
+            </a>
+          )}
+        </div>
+
+        <h1 class="text-white text-2xl lg:text-3xl font-bold leading-tight mb-3">{dbPlaylist.name}</h1>
+
+        <div class="flex items-center gap-2 mb-3">
+          <a href={dbPlaylist.userId ? `/user/${dbPlaylist.userId}` : '#'} class="text-white font-medium text-sm hover:text-blue-400">
+            {dbPlaylist.User?.name || 'Pixovia User'}
+          </a>
+        </div>
+
+        <div class="flex flex-wrap text-[#aaaaaa] text-xs gap-1.5 mb-5">
+          {dbPlaylist.isPublicUpload ? (
+            <span class="text-blue-400 font-medium">Public Playlist •</span>
+          ) : (
+            <span>Playlist •</span>
+          )}
+          <span>{dbVideos.length} videos •</span>
+          <span>{timeAgo(dbPlaylist.createdAt) || 'Updated today'}</span>
+        </div>
+
+        <div class="flex items-center gap-2 mb-4">
+          {dbVideos.length > 0 ? (
+            <a
+              href={dbVideos[0].is_shortz ? `/shortz/${dbVideos[0].id}?list=${dbPlaylist.id}` : `/watch?v=${dbVideos[0].id}&list=${dbPlaylist.id}`}
+              class="flex-1 bg-white text-black rounded-full py-2.5 flex items-center justify-center gap-2 font-bold text-sm hover:bg-gray-200 transition-colors"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+              Play all
+            </a>
+          ) : (
+            <button disabled class="flex-1 bg-gray-600 text-gray-300 rounded-full py-2.5 flex items-center justify-center gap-2 font-bold text-sm cursor-not-allowed">
+              Play all
+            </button>
+          )}
+        </div>
+
+        <div class="flex items-center gap-2.5 mb-5">
+          <button
+            type="button"
+            data-save-playlist-btn
+            class="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center text-white hover:bg-white/20 transition-colors cursor-pointer"
+            title="Save playlist"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>
+          </button>
+          <button
+            type="button"
+            data-share-playlist-btn
+            class="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center text-white hover:bg-white/20 transition-colors cursor-pointer"
+            title="Share playlist"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+          </button>
+        </div>
+
+        {dbPlaylist.description && (
+          <p class="text-white/85 text-sm whitespace-pre-wrap">{dbPlaylist.description}</p>
+        )}
+      </div>
+
+      <!-- Mobile Top Hero -->
+      <div class="md:hidden flex flex-col bg-gradient-to-b from-[#4a3f35] to-[#0f0f0f] pt-5 pb-5 px-4 shadow-md">
+        <div class="flex flex-col items-center mb-4">
+          <div class="w-[180px] aspect-square bg-[#272727] rounded-xl overflow-hidden shadow-2xl mb-4 relative">
+            {dbVideos[0]?.thumbnail ? (
+              <img src={dbVideos[0].thumbnail} alt={dbPlaylist.name} class="w-full h-full object-cover" />
+            ) : (
+              <div class="w-full h-full flex items-center justify-center text-white/20">
+                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                  <path d="M21 15V6M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM12 12H3M16 6H3M12 18H3" />
+                </svg>
+              </div>
+            )}
+            <div class="absolute right-2 bottom-2 bg-black/80 px-1.5 py-0.5 rounded text-[10px] text-white">
+              ≡ {dbVideos.length}
+            </div>
+          </div>
+
+          <h1 class="text-white text-2xl font-bold text-center mb-1.5 px-2">{dbPlaylist.name}</h1>
+          <a href={dbPlaylist.userId ? `/user/${dbPlaylist.userId}` : '#'} class="text-sm text-gray-300 font-medium">
+            {dbPlaylist.User?.name || 'Pixovia User'}
+          </a>
+          <p class="text-xs text-[#aaaaaa] mt-1">
+            {dbVideos.length} videos {dbPlaylist.isPublicUpload ? '• Public Playlist' : ''}
+          </p>
+        </div>
+
+        <div class="flex items-center justify-center gap-3 w-full max-w-[380px] mx-auto">
+          {dbVideos.length > 0 ? (
+            <a
+              href={dbVideos[0].is_shortz ? `/shortz/${dbVideos[0].id}?list=${dbPlaylist.id}` : `/watch?v=${dbVideos[0].id}&list=${dbPlaylist.id}`}
+              class="flex-1 bg-white text-black rounded-full py-2.5 flex items-center justify-center gap-2 font-bold text-sm active:bg-gray-200"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+              Play all
+            </a>
+          ) : (
+            <button disabled class="flex-1 bg-gray-600 text-gray-300 rounded-full py-2.5 flex items-center justify-center gap-2 font-bold text-sm cursor-not-allowed">
+              Play all
+            </button>
+          )}
+          <button
+            type="button"
+            data-save-playlist-btn
+            class="w-11 h-11 shrink-0 rounded-full bg-white/10 flex items-center justify-center text-white active:bg-white/20 cursor-pointer"
+            title="Save playlist"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>
+          </button>
+          <button
+            type="button"
+            data-share-playlist-btn
+            class="w-11 h-11 shrink-0 rounded-full bg-white/10 flex items-center justify-center text-white active:bg-white/20 cursor-pointer"
+            title="Share playlist"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Right Video List -->
+      <div class="flex-1 pb-20 pt-4 md:pt-6 px-2 md:px-6 bg-[#0f0f0f]">
+        {dbVideos.length === 0 ? (
+          <div class="flex flex-col items-center justify-center py-20 text-center">
+            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" class="text-gray-600 mb-3">
+              <path d="M21 15V6M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM12 12H3M16 6H3M12 18H3" />
+            </svg>
+            <p class="text-gray-400 text-sm mb-4">No videos found for your current age setting.</p>
+            <button
+              type="button"
+              data-open-age-btn
+              class="bg-[#272727] text-white px-4 py-2 rounded-full text-sm font-medium hover:bg-[#383838] cursor-pointer"
+            >
+              Change Age Settings
+            </button>
+          </div>
+        ) : (
+          <>
+            <div class="flex gap-2 mb-4 overflow-x-auto no-scrollbar px-2 pb-1">
+              {[
+                { key: 'latest', label: 'Latest' },
+                { key: 'oldest', label: 'Oldest' },
+                { key: 'popular', label: 'Popular' },
+                { key: 'ascending', label: 'Ascending' },
+              ].map((s, idx) => (
+                <button
+                  type="button"
+                  data-pl-sort={s.key}
+                  class={`px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap border transition-colors cursor-pointer ${
+                    idx === 1
+                      ? 'bg-white text-black border-white'
+                      : 'bg-transparent text-white border-[#383838] hover:border-white'
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+            <div id="ptube-db-pl-list" class="flex flex-col gap-1">
+              {dbVideos.map((v, idx) => (
+                <a
+                  href={v.is_shortz ? `/shortz/${v.id}?list=${dbPlaylist.id}` : `/watch?v=${v.id}&list=${dbPlaylist.id}`}
+                  data-created={new Date(v.createdAt || 0).getTime()}
+                  data-views={Number(v.views || 0)}
+                  data-title={(v.title || '').toLowerCase()}
+                  class="flex items-start gap-2.5 md:gap-4 p-2 md:py-3 hover:bg-[#272727] rounded-xl group"
+                >
+                  <div data-pl-idx class="text-gray-400 text-xs md:text-sm font-medium w-5 md:w-7 flex justify-center mt-2 shrink-0">
+                    {idx + 1}
+                  </div>
+                <div class="w-[130px] md:w-[168px] shrink-0 relative aspect-video rounded-lg overflow-hidden bg-[#272727]">
+                  <img
+                    src={v.thumbnail || `https://picsum.photos/seed/${v.id}/320/180`}
+                    alt={v.title}
+                    class="w-full h-full object-cover"
+                    loading="lazy"
+                  />
+                  {fmtDur(v.duration) && (
+                    <div class="absolute bottom-1 right-1 bg-black/85 text-white text-[11px] px-1.5 py-0.5 rounded font-medium">
+                      {fmtDur(v.duration)}
+                    </div>
+                  )}
+                </div>
+                <div class="flex flex-col flex-1 min-w-0">
+                  <h3 class="text-white font-medium text-sm md:text-base line-clamp-2 leading-snug group-hover:text-blue-400">
+                    {v.title}
+                  </h3>
+                  <span class="text-[#aaaaaa] text-xs md:text-sm mt-1 truncate">
+                    {v.User?.name || 'Pixovia User'}
+                  </span>
+                  <span class="hidden md:block text-[#aaaaaa] text-xs mt-0.5">
+                    {formatCount(v.views)} views • {timeAgo(v.createdAt)}
+                  </span>
+                </div>
+              </a>
+            ))}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  ) : (
+    <!-- Client-Hydrated Playlists Grid OR Local/System Playlist Detail -->
+    <div id="ptube-playlist-client-root" data-list-id={listId} class="min-h-[60vh]">
+      <div class="p-8 text-center text-gray-400 text-sm">Loading playlists...</div>
+    </div>
+  )}
+
+  <!-- Create Local Playlist Modal -->
+  <div id="ptube-create-pl-modal" class="hidden fixed inset-0 z-[200] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+    <div class="bg-[#212121] p-6 rounded-xl w-full max-w-md shadow-2xl border border-[#383838]">
+      <h2 class="text-white text-xl font-bold mb-4">New Playlist</h2>
+      <input
+        id="ptube-new-pl-input"
+        type="text"
+        placeholder="Playlist name..."
+        class="w-full bg-transparent border-b border-gray-500 focus:border-white text-white py-2 outline-none mb-6 text-sm"
+      />
+      <div class="flex justify-end gap-3">
+        <button id="ptube-new-pl-cancel" type="button" class="text-gray-300 hover:text-white px-3 py-1.5 font-medium text-sm cursor-pointer">Cancel</button>
+        <button id="ptube-new-pl-create" type="button" class="text-blue-400 hover:text-blue-300 font-semibold px-3 py-1.5 text-sm cursor-pointer">Create</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    import { getPTubeAuthClient, signInWithPAuth } from '../lib/supabaseClient';
+
+    function getPlVideoIds(p: any): string[] {
+      if (Array.isArray(p?.videoIds)) return p.videoIds;
+      if (Array.isArray(p?.items)) return p.items;
+      return [];
+    }
+
+    function escapeHtml(str: string): string {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function fmtDur(seconds?: number | null): string {
+      if (!seconds || seconds <= 0) return '';
+      const hrs = Math.floor(seconds / 3600);
+      const mins = Math.floor((seconds % 3600) / 60);
+      const secs = Math.floor(seconds % 60);
+      if (hrs > 0) return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+      return `${mins}:${String(secs).padStart(2, '0')}`;
+    }
+
+    function fmtCount(num?: number | null): string {
+      if (!num) return '0';
+      if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+      if (num >= 1_000) return `${(num / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
+      return String(num);
+    }
+
+    function readPrefs(): any {
+      try {
+        return JSON.parse(localStorage.getItem('ptube_user_prefs') || '{}') || {};
+      } catch {
+        return {};
+      }
+    }
+
+    function writePrefs(p: any) {
+      try {
+        localStorage.setItem('ptube_user_prefs', JSON.stringify(p));
+      } catch {}
+    }
+
+    function copyLinkWithToast(url: string) {
+      const doFeedback = () => {
+        let t = document.getElementById('ptube-pl-copy-toast');
+        if (!t) {
+          t = document.createElement('div');
+          t.id = 'ptube-pl-copy-toast';
+          t.className = 'fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-[250] bg-[#282828] border border-[#3f3f3f] text-white px-4 py-2.5 rounded-full shadow-2xl text-xs font-semibold';
+          document.body.appendChild(t);
+        }
+        t.textContent = 'Link copied to clipboard';
+        t.classList.remove('hidden');
+        clearTimeout((t as any)._timer);
+        (t as any)._timer = setTimeout(() => t?.classList.add('hidden'), 2200);
+      };
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(url).then(doFeedback).catch(() => {});
+      } else {
+        const inp = document.createElement('input');
+        inp.value = url;
+        document.body.appendChild(inp);
+        inp.select();
+        try { document.execCommand('copy'); doFeedback(); } catch {}
+        inp.remove();
+      }
+    }
+
+    // 1. DB Playlist Save/Share/Age buttons
+    const dbPage = document.getElementById('ptube-db-playlist-page');
+    if (dbPage) {
+      const pid = dbPage.getAttribute('data-playlist-id') || '';
+      const bookmarkOutline = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>';
+      const bookmarkFilled = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" class="text-blue-400"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>';
+
+      function syncSaveBtns() {
+        const prefs = readPrefs();
+        const saved: string[] = Array.isArray(prefs.savedDbAlbums) ? prefs.savedDbAlbums : [];
+        const isSaved = saved.includes(pid);
+        document.querySelectorAll('[data-save-playlist-btn]').forEach((btn) => {
+          btn.innerHTML = isSaved ? bookmarkFilled : bookmarkOutline;
+          btn.setAttribute('title', isSaved ? 'Saved in Playlists' : 'Save playlist');
+        });
+      }
+
+      syncSaveBtns();
+      document.querySelectorAll('[data-save-playlist-btn]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const prefs = readPrefs();
+          const saved: string[] = Array.isArray(prefs.savedDbAlbums) ? prefs.savedDbAlbums : [];
+          prefs.savedDbAlbums = saved.includes(pid)
+            ? saved.filter((id) => id !== pid)
+            : [...saved, pid];
+          writePrefs(prefs);
+          syncSaveBtns();
+        });
+      });
+
+      document.querySelectorAll('[data-share-playlist-btn]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          copyLinkWithToast(window.location.href);
+        });
+      });
+
+      document.querySelectorAll('[data-open-age-btn]').forEach((btn) => {
+        btn.addEventListener('click', () => window.dispatchEvent(new Event('open-age-modal')));
+      });
+
+      const dbListEl = document.getElementById('ptube-db-pl-list');
+      dbPage.querySelectorAll('[data-pl-sort]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const mode = (btn as HTMLElement).getAttribute('data-pl-sort') || 'oldest';
+          dbPage.querySelectorAll('[data-pl-sort]').forEach((b) => {
+            const act = b.getAttribute('data-pl-sort') === mode;
+            b.className = `px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap border transition-colors cursor-pointer ${
+              act ? 'bg-white text-black border-white' : 'bg-transparent text-white border-[#383838] hover:border-white'
+            }`;
+          });
+          if (!dbListEl) return;
+          const items = Array.from(dbListEl.children) as HTMLElement[];
+          items.sort((a, b) => {
+            const ca = Number(a.getAttribute('data-created') || 0);
+            const cb = Number(b.getAttribute('data-created') || 0);
+            const va = Number(a.getAttribute('data-views') || 0);
+            const vb = Number(b.getAttribute('data-views') || 0);
+            const ta = a.getAttribute('data-title') || '';
+            const tb = b.getAttribute('data-title') || '';
+            if (mode === 'latest') return cb - ca;
+            if (mode === 'popular') return vb - va;
+            if (mode === 'ascending') return ta.localeCompare(tb);
+            return ca - cb;
+          });
+          items.forEach((el, i) => {
+            const idxEl = el.querySelector('[data-pl-idx]');
+            if (idxEl) idxEl.textContent = String(i + 1);
+            dbListEl.appendChild(el);
+          });
+        });
+      });
+    }
+
+    // 2. Client-side Playlists Grid or Local/System Playlist Detail
+    const clientRoot = document.getElementById('ptube-playlist-client-root');
+    if (clientRoot) {
+      const listId = clientRoot.getAttribute('data-list-id') || '';
+      const age = parseInt(localStorage.getItem('ptube_user_age') || '13', 10) || 13;
+
+      const modal = document.getElementById('ptube-create-pl-modal');
+      const modalInput = document.getElementById('ptube-new-pl-input') as HTMLInputElement | null;
+      document.getElementById('ptube-new-pl-cancel')?.addEventListener('click', () => modal?.classList.add('hidden'));
+      modal?.addEventListener('click', (e) => { if (e.target === modal) modal.classList.add('hidden'); });
+      document.getElementById('ptube-new-pl-create')?.addEventListener('click', () => {
+        const name = modalInput?.value?.trim() || '';
+        if (!name) return;
+        const prefs = readPrefs();
+        const locals = Array.isArray(prefs.localPlaylists) ? prefs.localPlaylists : [];
+        locals.push({ id: `local_${Date.now()}`, name, videoIds: [], isSystem: false });
+        prefs.localPlaylists = locals;
+        writePrefs(prefs);
+        if (modalInput) modalInput.value = '';
+        modal?.classList.add('hidden');
+        renderAllPlaylistsGrid();
+      });
+
+      async function renderAllPlaylistsGrid() {
+        const prefs = readPrefs();
+        const locals: any[] = Array.isArray(prefs.localPlaylists) ? prefs.localPlaylists : [];
+        const watchLater = locals.find((p) => p.id === 'watch_later') || {
+          id: 'watch_later',
+          name: 'Watch later',
+          videoIds: [],
+          isSystem: true,
+        };
+        const customLocals = locals.filter((p) => p.id !== 'watch_later');
+        const savedDbIds: string[] = Array.isArray(prefs.savedDbAlbums) ? prefs.savedDbAlbums : [];
+
+        let savedDbPlaylists: any[] = [];
+        if (savedDbIds.length > 0) {
+          try {
+            const res = await fetch('/api/playlists', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ ids: savedDbIds, age }),
+            });
+            if (res.ok) {
+              const data: any = await res.json();
+              savedDbPlaylists = Array.isArray(data?.playlists) ? data.playlists : [];
+            }
+          } catch {}
+        }
+
+        let likedVideos: any[] = [];
+        try {
+          const sb = getPTubeAuthClient();
+          const sess = sb ? (await sb.auth.getSession()).data?.session : null;
+          if (sess?.access_token) {
+            const res = await fetch(`/api/liked?age=${age}`, {
+              headers: { Authorization: `Bearer ${sess.access_token}` },
+            });
+            if (res.ok) {
+              const d: any = await res.json();
+              likedVideos = Array.isArray(d?.videos) ? d.videos : [];
+            }
+          }
+        } catch {}
+
+        const cards: any[] = [
+          {
+            id: 'liked_videos',
+            name: 'Liked videos',
+            subtitle: 'System',
+            count: likedVideos.length,
+            thumbnail: likedVideos[0]?.thumbnail || null,
+            badge: 'System',
+          },
+          {
+            id: 'watch_later',
+            name: 'Watch later',
+            subtitle: 'Local',
+            count: getPlVideoIds(watchLater).length,
+            thumbnail: null,
+            badge: 'Local',
+          },
+          ...customLocals.map((p) => ({
+            id: p.id,
+            name: p.name,
+            subtitle: 'You',
+            count: getPlVideoIds(p).length,
+            thumbnail: null,
+            badge: 'Local',
+          })),
+          ...savedDbPlaylists.map((p) => ({
+            id: p.id,
+            name: p.name,
+            subtitle: p.User?.name || 'Public',
+            count: p.fileCount || 0,
+            thumbnail: p.thumbnail || null,
+            badge: 'Saved',
+          })),
+        ];
+
+        clientRoot!.innerHTML = `
+          <div class="max-w-7xl mx-auto px-4 md:px-8 py-6">
+            <div class="flex items-center justify-between mb-6">
+              <h1 class="text-2xl font-bold text-white">Playlists</h1>
+              <button id="ptube-open-new-pl" type="button" class="px-4 py-2 rounded-full bg-[#272727] hover:bg-[#383838] text-white text-xs sm:text-sm font-semibold cursor-pointer">
+                + New Playlist
+              </button>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-x-4 gap-y-6">
+              ${cards
+                .map(
+                  (pl) => `
+                <a href="/playlist?list=${escapeHtml(pl.id)}" class="group flex flex-col">
+                  <div class="relative aspect-video bg-[#272727] rounded-xl overflow-hidden mb-2.5">
+                    ${
+                      pl.thumbnail
+                        ? `<img src="${escapeHtml(pl.thumbnail)}" alt="${escapeHtml(pl.name)}" class="w-full h-full object-cover" />`
+                        : `<div class="w-full h-full flex items-center justify-center text-white/30">
+                            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                              <path d="M21 15V6M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM12 12H3M16 6H3M12 18H3" />
+                            </svg>
+                          </div>`
+                    }
+                    <div class="absolute right-1.5 bottom-1.5 bg-black/80 px-1.5 py-0.5 rounded text-white text-[11px] font-medium">
+                      ≡ ${pl.count} videos
+                    </div>
+                  </div>
+                  <h3 class="text-white text-sm font-semibold line-clamp-2 group-hover:text-blue-400">${escapeHtml(pl.name)}</h3>
+                  <p class="text-xs text-[#aaaaaa] mt-0.5">${escapeHtml(pl.subtitle)} • ${escapeHtml(pl.badge)}</p>
+                </a>
+              `
+                )
+                .join('')}
+            </div>
+          </div>
+        `;
+
+        document.getElementById('ptube-open-new-pl')?.addEventListener('click', () => {
+          modal?.classList.remove('hidden');
+          modalInput?.focus();
+        });
+      }
+
+      async function renderLocalPlaylistDetail(id: string) {
+        const prefs = readPrefs();
+        const locals: any[] = Array.isArray(prefs.localPlaylists) ? prefs.localPlaylists : [];
+        let title = 'Playlist';
+        let videos: any[] = [];
+
+        if (id === 'liked_videos') {
+          title = 'Liked videos';
+          let isSignedIn = false;
+          try {
+            const sb = getPTubeAuthClient();
+            const sess = sb ? (await sb.auth.getSession()).data?.session : null;
+            if (sess?.access_token) {
+              isSignedIn = true;
+              const res = await fetch(`/api/liked?age=${age}`, {
+                headers: { Authorization: `Bearer ${sess.access_token}` },
+              });
+              if (res.ok) {
+                const d: any = await res.json();
+                videos = Array.isArray(d?.videos) ? d.videos : [];
+              }
+            }
+          } catch {}
+          if (!isSignedIn) {
+            clientRoot!.innerHTML = `
+              <div class="flex flex-col items-center justify-center py-28 text-center text-white px-4">
+                <h2 class="text-2xl font-bold mb-2">Liked videos</h2>
+                <p class="text-[#aaaaaa] text-sm mb-5">Sign in with your Pixovia account to view your liked videos.</p>
+                <button id="ptube-liked-signin-btn" type="button" class="px-5 py-2.5 rounded-full bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm cursor-pointer">Sign in</button>
+              </div>
+            `;
+            document.getElementById('ptube-liked-signin-btn')?.addEventListener('click', () => signInWithPAuth());
+            return;
+          }
+        } else {
+          const found = locals.find((p) => p.id === id);
+          if (!found && id !== 'watch_later') {
+            clientRoot!.innerHTML = `
+              <div class="flex flex-col items-center justify-center py-28 text-center text-white px-4">
+                <h2 class="text-2xl font-bold mb-2">Playlist not found</h2>
+                <p class="text-[#aaaaaa] text-sm mb-5">This playlist may have been deleted or is unavailable.</p>
+                <a href="/playlist" class="px-5 py-2.5 rounded-full bg-white text-black font-semibold text-sm">All Playlists</a>
+              </div>
+            `;
+            return;
+          }
+          title = id === 'watch_later' ? 'Watch later' : found.name;
+          const videoIds: string[] = getPlVideoIds(found);
+          if (videoIds.length > 0) {
+            try {
+              const res = await fetch('/api/playlists', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ videoIds, age }),
+              });
+              if (res.ok) {
+                const d: any = await res.json();
+                videos = Array.isArray(d?.videos) ? d.videos : [];
+              }
+            } catch {}
+          }
+        }
+
+        const firstLink = videos[0]
+          ? videos[0].is_shortz
+            ? `/shortz/${videos[0].id}?list=${encodeURIComponent(id)}`
+            : `/watch?v=${videos[0].id}&list=${encodeURIComponent(id)}`
+          : '';
+
+        clientRoot!.innerHTML = `
+          <div class="flex flex-col md:flex-row min-h-[calc(100vh-56px)] bg-[#0f0f0f]">
+            <div class="hidden md:flex flex-col w-[340px] shrink-0 p-6 bg-gradient-to-b from-[#2a2a2a] to-[#0f0f0f]">
+              <div class="aspect-video w-full rounded-xl overflow-hidden bg-black/40 mb-5">
+                ${
+                  videos[0]?.thumbnail
+                    ? `<img src="${escapeHtml(videos[0].thumbnail)}" class="w-full h-full object-cover" />`
+                    : `<div class="w-full h-full flex items-center justify-center text-white/20">
+                        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                          <path d="M21 15V6M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM12 12H3M16 6H3M12 18H3" />
+                        </svg>
+                      </div>`
+                }
+              </div>
+              <h1 class="text-white text-2xl font-bold mb-2">${escapeHtml(title)}</h1>
+              <p class="text-[#aaaaaa] text-xs mb-5">${videos.length} videos</p>
+              ${
+                firstLink
+                  ? `<a href="${firstLink}" class="bg-white text-black rounded-full py-2.5 text-center font-bold text-sm hover:bg-gray-200">Play all</a>`
+                  : `<button disabled class="bg-gray-600 text-gray-300 rounded-full py-2.5 font-bold text-sm cursor-not-allowed">Play all</button>`
+              }
+            </div>
+            <div class="md:hidden p-5 bg-gradient-to-b from-[#4a3f35] to-[#0f0f0f] text-center">
+              <h1 class="text-white text-2xl font-bold mb-1">${escapeHtml(title)}</h1>
+              <p class="text-xs text-[#aaaaaa] mb-4">${videos.length} videos</p>
+              ${
+                firstLink
+                  ? `<a href="${firstLink}" class="inline-block px-8 bg-white text-black rounded-full py-2.5 font-bold text-sm">Play all</a>`
+                  : ''
+              }
+            </div>
+            <div class="flex-1 p-3 md:p-6 pb-20">
+              ${
+                videos.length > 0
+                  ? `<div class="flex gap-2 mb-4 overflow-x-auto no-scrollbar pb-1">
+                      ${[
+                        { key: 'latest', label: 'Latest' },
+                        { key: 'oldest', label: 'Oldest' },
+                        { key: 'popular', label: 'Popular' },
+                        { key: 'ascending', label: 'Ascending' },
+                      ]
+                        .map(
+                          (s, i) =>
+                            `<button type="button" data-local-pl-sort="${s.key}" class="px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap border transition-colors cursor-pointer ${
+                              i === 0
+                                ? 'bg-white text-black border-white'
+                                : 'bg-transparent text-white border-[#383838] hover:border-white'
+                            }">${s.label}</button>`
+                        )
+                        .join('')}
+                    </div>`
+                  : ''
+              }
+              <div id="ptube-local-pl-list">
+              ${
+                videos.length === 0
+                  ? `<div class="text-center py-20 text-gray-400 text-sm">No videos in this playlist yet.</div>`
+                  : videos
+                      .map(
+                        (v, idx) => `
+                    <a href="${v.is_shortz ? `/shortz/${v.id}` : `/watch?v=${v.id}`}" data-created="${new Date(v.createdAt || 0).getTime()}" data-views="${Number(v.views || 0)}" data-title="${escapeHtml((v.title || '').toLowerCase())}" class="flex items-start gap-3 p-2 md:py-3 hover:bg-[#272727] rounded-xl group">
+                      <span data-pl-idx class="text-gray-400 text-xs w-5 text-center mt-2 shrink-0">${idx + 1}</span>
+                      <div class="w-[130px] md:w-[168px] aspect-video rounded-lg overflow-hidden bg-[#272727] shrink-0 relative">
+                        <img src="${escapeHtml(v.thumbnail || `https://picsum.photos/seed/${v.id}/320/180`)}" class="w-full h-full object-cover" />
+                        ${fmtDur(v.duration) ? `<span class="absolute bottom-1 right-1 bg-black/85 text-white text-[11px] px-1.5 py-0.5 rounded">${fmtDur(v.duration)}</span>` : ''}
+                      </div>
+                      <div class="flex-1 min-w-0">
+                        <h3 class="text-white font-medium text-sm line-clamp-2 group-hover:text-blue-400">${escapeHtml(v.title)}</h3>
+                        <p class="text-[#aaaaaa] text-xs mt-1">${escapeHtml(v.User?.name || 'Pixovia User')} • ${fmtCount(v.views)} views</p>
+                      </div>
+                    </a>
+                  `
+                      )
+                      .join('')
+              }
+              </div>
+            </div>
+          </div>
+        `;
+
+        const localListEl = document.getElementById('ptube-local-pl-list');
+        clientRoot!.querySelectorAll('[data-local-pl-sort]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const mode = (btn as HTMLElement).getAttribute('data-local-pl-sort') || 'latest';
+            clientRoot!.querySelectorAll('[data-local-pl-sort]').forEach((b) => {
+              const act = b.getAttribute('data-local-pl-sort') === mode;
+              b.className = `px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap border transition-colors cursor-pointer ${
+                act ? 'bg-white text-black border-white' : 'bg-transparent text-white border-[#383838] hover:border-white'
+              }`;
+            });
+            if (!localListEl) return;
+            const items = Array.from(localListEl.children) as HTMLElement[];
+            items.sort((a, b) => {
+              const ca = Number(a.getAttribute('data-created') || 0);
+              const cb = Number(b.getAttribute('data-created') || 0);
+              const va = Number(a.getAttribute('data-views') || 0);
+              const vb = Number(b.getAttribute('data-views') || 0);
+              const ta = a.getAttribute('data-title') || '';
+              const tb = b.getAttribute('data-title') || '';
+              if (mode === 'oldest') return ca - cb;
+              if (mode === 'popular') return vb - va;
+              if (mode === 'ascending') return ta.localeCompare(tb);
+              return cb - ca;
+            });
+            items.forEach((el, i) => {
+              const idxEl = el.querySelector('[data-pl-idx]');
+              if (idxEl) idxEl.textContent = String(i + 1);
+              localListEl.appendChild(el);
+            });
+          });
+        });
+      }
+
+      if (listId) {
+        renderLocalPlaylistDetail(listId);
+      } else {
+        renderAllPlaylistsGrid();
+      }
+    }
+  </script>
+</PTubeLayout>

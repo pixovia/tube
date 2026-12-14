@@ -1,0 +1,57 @@
+@import "tailwindcss";
+
+@theme {
+  --color-yt-bg: #0f0f0f;
+  --color-yt-spec-base-background: #0f0f0f;
+  --color-yt-spec-raised-background: #212121;
+  --color-yt-spec-menu-background: #282828;
+  --color-yt-spec-text-primary: #f1f1f1;
+  --color-yt-spec-text-secondary: #aaaaaa;
+  --color-yt-spec-brand-button-background: #cc0000;
+  --color-yt-spec-10-percent-layer: rgba(255, 255, 255, 0.1);
+}
+
+body {
+  background-color: var(--color-yt-bg);
+  color: var(--color-yt-spec-text-primary);
+  font-family: "Roboto", "Arial", sans-serif;
+  margin: 0;
+  padding: 0;
+  -webkit-font-smoothing: antialiased;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #717171;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #aaaaaa;
+}
+
+@keyframes slideUp {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+.animate-slide-up {
+  animation: slideUp 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

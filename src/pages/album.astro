@@ -1,0 +1,4 @@
+---
+const list = Astro.url.searchParams.get('list') || Astro.url.searchParams.get('id') || '';
+return Astro.redirect(list ? `/playlist?list=${encodeURIComponent(list)}` : '/playlist', 302);
+---

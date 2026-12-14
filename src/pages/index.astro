@@ -1,0 +1,347 @@
+---
+import PTubeLayout from '../layouts/PTubeLayout.astro';
+
+const activeTag = Astro.url.searchParams.get('tag') || 'All';
+const page = Math.max(1, parseInt(Astro.url.searchParams.get('page') || '1', 10) || 1);
+
+const filterTags = [
+  'All',
+  'Music',
+  'Gaming',
+  'Live',
+  'News',
+  'Mixes',
+  'Comedy',
+  'Trolls',
+  'Recently uploaded',
+];
+---
+<PTubeLayout
+  title="PTube - Watch Videos, Shorts & Live Streams"
+  description="Discover trending videos, shorts, and live streams on PTube."
+>
+  <div id="ptube-home-root" data-active-tag={activeTag} data-page={page} class="px-4 md:px-6 pb-20">
+    <!-- Loading State -->
+    <div id="ptube-home-loading" class="py-20 text-center text-gray-400 text-sm">
+      Loading PTube...
+    </div>
+
+    <!-- Non-Logged-In Gate + Search -->
+    <div id="ptube-home-guest" class="hidden max-w-xl mx-auto py-14 sm:py-20 text-center">
+      <div class="bg-[#181818] border border-[#2c2c2c] rounded-2xl p-6 sm:p-8 shadow-xl">
+        <div class="w-14 h-14 mx-auto mb-4 rounded-2xl bg-red-600/15 text-red-500 flex items-center justify-center">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+        </div>
+        <h1 class="text-2xl font-bold text-white mb-2">Sign in to view your feed</h1>
+        <p class="text-sm text-gray-400 mb-6">
+          Sign in with your Pixovia account to see personalized <strong class="text-white">For You</strong> picks, your <strong class="text-white">Subscriptions</strong>, and recommended videos.
+        </p>
+
+        <form action="/results" method="get" class="flex items-center gap-2 mb-5">
+          <input
+            type="text"
+            name="search_query"
+            placeholder="Search videos, channels, or playlists..."
+            class="flex-1 bg-[#121212] border border-[#383838] focus:border-blue-500 rounded-full px-4 py-2.5 text-sm text-white placeholder-gray-500 outline-none"
+            required
+          />
+          <button
+            type="submit"
+            class="px-5 py-2.5 rounded-full bg-[#272727] hover:bg-[#383838] text-white text-sm font-semibold cursor-pointer shrink-0"
+          >
+            Search
+          </button>
+        </form>
+
+        <button
+          id="ptube-home-signin-btn"
+          type="button"
+          class="w-full sm:w-auto px-7 py-2.5 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold cursor-pointer transition-colors"
+        >
+          Sign in with PAuth
+        </button>
+      </div>
+    </div>
+
+    <!-- Authenticated Feed -->
+    <div id="ptube-home-feed" class="hidden">
+      <!-- Tags Carousel -->
+      <div class="flex gap-2.5 overflow-x-auto no-scrollbar sticky top-0 bg-[#0f0f0f] z-20 pt-2 pb-2.5 mb-3 border-b border-[#272727] -mx-4 px-4 md:mx-0 md:px-0">
+        {filterTags.map((tag) => {
+          const isFeedFilter = tag === 'All' || tag === 'Recently uploaded' || tag === 'Live';
+          const isActive = activeTag === tag;
+          const href = isFeedFilter
+            ? tag === 'All'
+              ? '/'
+              : `/?tag=${encodeURIComponent(tag)}`
+            : `/hashtag/${encodeURIComponent(tag)}`;
+          return (
+            <a
+              href={href}
+              class={`whitespace-nowrap px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                isActive
+                  ? 'bg-white text-black'
+                  : 'bg-[#272727] hover:bg-[#3f3f3f] text-white'
+              }`}
+            >
+              {tag}
+            </a>
+          );
+        })}
+      </div>
+
+      <div id="ptube-home-sections" class="flex flex-col gap-8 mt-2"></div>
+    </div>
+  </div>
+
+  <script>
+    import { getPTubeAuthClient, signInWithPAuth } from '../lib/supabaseClient';
+    import { getSubscribedChannelIds } from '../lib/subscriptionsClient';
+    import { getTopWatchKeyword } from '../lib/watchKeywords';
+
+    const rootEl = document.getElementById('ptube-home-root');
+    const loadingEl = document.getElementById('ptube-home-loading');
+    const guestEl = document.getElementById('ptube-home-guest');
+    const feedEl = document.getElementById('ptube-home-feed');
+    const sectionsEl = document.getElementById('ptube-home-sections');
+    const signInBtn = document.getElementById('ptube-home-signin-btn');
+
+    const activeTag = rootEl?.getAttribute('data-active-tag') || 'All';
+    const page = Math.max(1, parseInt(rootEl?.getAttribute('data-page') || '1', 10) || 1);
+
+    signInBtn?.addEventListener('click', () => signInWithPAuth());
+
+    function escapeHtml(str: string): string {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function fmtDur(seconds?: number | null): string {
+      if (!seconds || seconds <= 0) return '';
+      const hrs = Math.floor(seconds / 3600);
+      const mins = Math.floor((seconds % 3600) / 60);
+      const secs = Math.floor(seconds % 60);
+      if (hrs > 0) return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+      return `${mins}:${String(secs).padStart(2, '0')}`;
+    }
+
+    function fmtCount(num?: number | null): string {
+      if (!num) return '0';
+      if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+      if (num >= 1_000) return `${(num / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
+      return String(num);
+    }
+
+    function timeAgo(dateStr?: string | null): string {
+      if (!dateStr) return '';
+      try {
+        const days = Math.floor((Date.now() - new Date(dateStr).getTime()) / 86400000);
+        if (days <= 0) return 'Today';
+        if (days === 1) return '1 day ago';
+        if (days < 30) return `${days} days ago`;
+        const m = Math.floor(days / 30);
+        if (m < 12) return m === 1 ? '1 month ago' : `${m} months ago`;
+        const y = Math.floor(m / 12);
+        return y === 1 ? '1 year ago' : `${y} years ago`;
+      } catch {
+        return '';
+      }
+    }
+
+    function renderVideoCard(v: any): string {
+      const chName = v.User?.name || 'Pixovia User';
+      const chId = v.User?.id || v.userId || '';
+      const chAvatar = v.User?.image || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(chName)}`;
+      const dur = fmtDur(v.duration);
+      const href = v.is_shortz ? `/shortz/${encodeURIComponent(v.id)}` : `/watch?v=${encodeURIComponent(v.id)}`;
+      return `
+        <div class="flex flex-col group">
+          <a href="${href}" class="relative aspect-video rounded-xl overflow-hidden bg-[#272727] mb-2.5">
+            <img src="${escapeHtml(v.thumbnail || `https://picsum.photos/seed/${v.id}/640/360`)}" alt="${escapeHtml(v.title)}" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200" loading="lazy" />
+            ${dur ? `<div class="absolute bottom-1.5 right-1.5 bg-black/85 text-white text-[11px] px-1.5 py-0.5 rounded font-medium">${dur}</div>` : ''}
+          </a>
+          <div class="flex gap-3">
+            <a href="/user/${escapeHtml(chId)}" class="shrink-0">
+              <img src="${escapeHtml(chAvatar)}" alt="${escapeHtml(chName)}" class="w-9 h-9 rounded-full object-cover bg-[#272727]" />
+            </a>
+            <div class="flex-1 min-w-0">
+              <a href="${href}" class="text-white text-sm font-semibold line-clamp-2 group-hover:text-blue-400 transition-colors leading-snug">${escapeHtml(v.title)}</a>
+              <a href="/user/${escapeHtml(chId)}" class="block text-[#aaaaaa] text-xs mt-1 hover:text-white truncate">${escapeHtml(chName)}</a>
+              <p class="text-[#aaaaaa] text-xs">${fmtCount(v.views)} views • ${timeAgo(v.createdAt)}</p>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderShortCard(s: any): string {
+      return `
+        <a href="/shortz/${encodeURIComponent(s.id)}" class="flex flex-col group">
+          <div class="relative aspect-[9/16] rounded-xl overflow-hidden bg-[#272727] mb-2">
+            <img src="${escapeHtml(s.thumbnail || `https://picsum.photos/seed/${s.id}/400/700`)}" alt="${escapeHtml(s.title)}" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200" loading="lazy" />
+          </div>
+          <h3 class="text-white text-sm font-medium line-clamp-2 leading-snug group-hover:text-blue-400">${escapeHtml(s.title)}</h3>
+          <p class="text-[#aaaaaa] text-xs mt-0.5">${fmtCount(s.views)} views</p>
+        </a>
+      `;
+    }
+
+    async function initHome() {
+      const sb = getPTubeAuthClient();
+      const session = sb ? (await sb.auth.getSession()).data?.session : null;
+
+      if (!session?.access_token) {
+        loadingEl?.classList.add('hidden');
+        feedEl?.classList.add('hidden');
+        guestEl?.classList.remove('hidden');
+        return;
+      }
+
+      const age = parseInt(localStorage.getItem('ptube_user_age') || '13', 10) || 13;
+      const topKeyword = getTopWatchKeyword();
+      const channels = getSubscribedChannelIds();
+
+      try {
+        const res = await fetch('/api/home-feed', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({ topKeyword, channels, age, tag: activeTag, page }),
+        });
+
+        if (res.status === 401) {
+          loadingEl?.classList.add('hidden');
+          feedEl?.classList.add('hidden');
+          guestEl?.classList.remove('hidden');
+          return;
+        }
+
+        const data: any = res.ok ? await res.json() : {};
+        const fyShorts: any[] = Array.isArray(data?.forYou?.shorts) ? data.forYou.shorts : [];
+        const fyVideo: any | null = data?.forYou?.video || null;
+        const subs: any[] = Array.isArray(data?.subscriptions) ? data.subscriptions : [];
+        const videos: any[] = Array.isArray(data?.videos) ? data.videos : [];
+        const shorts: any[] = Array.isArray(data?.shorts) ? data.shorts : [];
+
+        const htmlParts: string[] = [];
+
+        // 1. For You Section (2 Shortz + 1 Long Video)
+        if (fyVideo || fyShorts.length > 0) {
+          htmlParts.push(`
+            <section class="pb-6 border-b border-[#272727]">
+              <div class="flex items-center justify-between mb-4 flex-wrap gap-2">
+                <div class="flex items-center gap-2.5">
+                  <span class="w-2 h-6 rounded-full bg-blue-500"></span>
+                  <h2 class="text-xl font-bold text-white">For You</h2>
+                  ${
+                    topKeyword
+                      ? `<span class="text-xs px-2.5 py-0.5 rounded-full bg-[#272727] text-blue-400 font-medium">Top interest: ${escapeHtml(topKeyword)}</span>`
+                      : ''
+                  }
+                </div>
+              </div>
+              <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                ${
+                  fyShorts.length > 0
+                    ? `<div class="lg:col-span-6 grid grid-cols-2 gap-4">${fyShorts.slice(0, 2).map(renderShortCard).join('')}</div>`
+                    : ''
+                }
+                ${
+                  fyVideo
+                    ? `<div class="lg:col-span-6">${renderVideoCard(fyVideo)}</div>`
+                    : ''
+                }
+              </div>
+            </section>
+          `);
+        }
+
+        // 2. Your Subscriptions Section
+        if (subs.length > 0) {
+          htmlParts.push(`
+            <section class="pb-6 border-b border-[#272727]">
+              <div class="flex items-center justify-between mb-4">
+                <h2 class="text-xl font-bold text-white">Your Subscriptions</h2>
+                <a href="/subscriptions" class="text-xs font-semibold text-blue-400 hover:underline">View all</a>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-6">
+                ${subs.slice(0, 4).map(renderVideoCard).join('')}
+              </div>
+            </section>
+          `);
+        }
+
+        // 3. Shortz Shelf
+        if (shorts.length > 0) {
+          htmlParts.push(`
+            <section class="pb-6 border-b border-[#272727]">
+              <div class="flex items-center justify-between mb-3">
+                <div class="flex items-center gap-2">
+                  <svg viewBox="0 0 24 24" fill="#ff0000" class="w-6 h-6"><path d="M17.77,10.32l-1.2-.5L18,9.06a3.74,3.74,0,0,0-3.5-6.62L6,6.94a3.74,3.74,0,0,0,.23,6.74l1.2.49L6,14.93a3.75,3.75,0,0,0,3.5,6.63l8.5-4.5a3.74,3.74,0,0,0-.23-6.74Z" /></svg>
+                  <h2 class="text-xl font-bold text-white">Shortz</h2>
+                </div>
+                <a href="/shortz" class="text-xs font-semibold text-blue-400 hover:underline">View all</a>
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
+                ${shorts.slice(0, 6).map(renderShortCard).join('')}
+              </div>
+            </section>
+          `);
+        }
+
+        // 4. Explore / Recommended Videos
+        if (videos.length > 0) {
+          htmlParts.push(`
+            <section>
+              <h2 class="text-xl font-bold text-white mb-4">Recommended</h2>
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-x-4 gap-y-6 sm:gap-y-8">
+                ${videos.map(renderVideoCard).join('')}
+              </div>
+            </section>
+          `);
+        } else if (!fyVideo && !fyShorts.length && !subs.length && !shorts.length) {
+          htmlParts.push(`
+            <div class="py-16 text-center text-gray-400">
+              <p class="text-base font-medium">No videos found for "${escapeHtml(activeTag)}".</p>
+              <a href="/" class="inline-block mt-3 text-sm text-blue-400 hover:underline">Reset filters</a>
+            </div>
+          `);
+        }
+
+        // Pagination
+        const paginationLinks: string[] = [];
+        if (page > 1) {
+          paginationLinks.push(
+            `<a href="/?tag=${encodeURIComponent(activeTag)}&page=${page - 1}" class="px-4 py-2 rounded-full bg-[#272727] hover:bg-[#3f3f3f] text-sm font-medium text-white">Previous</a>`
+          );
+        }
+        if (videos.length >= 20 || shorts.length >= 10) {
+          paginationLinks.push(
+            `<a href="/?tag=${encodeURIComponent(activeTag)}&page=${page + 1}" class="px-4 py-2 rounded-full bg-[#272727] hover:bg-[#3f3f3f] text-sm font-medium text-white">Next Page</a>`
+          );
+        }
+        if (paginationLinks.length) {
+          htmlParts.push(`<div class="flex justify-center gap-3 mt-4">${paginationLinks.join('')}</div>`);
+        }
+
+        if (sectionsEl) sectionsEl.innerHTML = htmlParts.join('');
+        loadingEl?.classList.add('hidden');
+        guestEl?.classList.add('hidden');
+        feedEl?.classList.remove('hidden');
+      } catch {
+        loadingEl?.classList.add('hidden');
+        if (sectionsEl) {
+          sectionsEl.innerHTML = '<div class="py-16 text-center text-red-400 text-sm">Failed to load feed. Please try again.</div>';
+        }
+        feedEl?.classList.remove('hidden');
+      }
+    }
+
+    initHome();
+  </script>
+</PTubeLayout>

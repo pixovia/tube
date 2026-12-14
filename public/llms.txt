@@ -1,0 +1,6 @@
+# PTube by Pixovia
+PTube is a premium video streaming platform featuring high-quality videos, bite-sized shorts (Shortz), and curated albums.
+- **Videos**: Users can watch, like, and share standard videos.
+- **Shortz**: Infinite scrolling vertical video experience.
+- **Albums**: Playlists of curated content by users.
+All content is publicly available for discovery. Age restrictions apply to specific content.

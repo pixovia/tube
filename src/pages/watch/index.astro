@@ -1,0 +1,1662 @@
+---
+import PTubeLayout from '../../layouts/PTubeLayout.astro';
+import CustomVideoPlayer from '../../components/player/CustomVideoPlayer.astro';
+import {
+  fetchExternalWatchServer,
+  fetchFeedServer,
+  fetchVideoServer,
+  fmtDur,
+  formatCount,
+  getAgeFromRequest,
+  getPTubeEnv,
+  parseServersFromUrlField,
+  timeAgo,
+} from '../../lib/ptubeServer';
+
+const env = getPTubeEnv(Astro.locals);
+const age = getAgeFromRequest(Astro.request);
+const videoId = String(Astro.url.searchParams.get('v') || Astro.params.id || '').trim();
+const ytId = String(Astro.url.searchParams.get('yt') || '').trim();
+const learnId = String(Astro.url.searchParams.get('l') || '').trim();
+const movieId = String(Astro.url.searchParams.get('m') || '').trim();
+const tvId = String(Astro.url.searchParams.get('tv') || '').trim();
+const seasonParam = Math.max(1, parseInt(Astro.url.searchParams.get('s') || '1', 10) || 1);
+const epParam = Math.max(1, parseInt(Astro.url.searchParams.get('e') || '1', 10) || 1);
+const listId = String(Astro.url.searchParams.get('list') || '').trim();
+
+const isExternalMode = Boolean(ytId || learnId || movieId || tvId);
+if (!videoId && !isExternalMode) {
+  return Astro.redirect('/');
+}
+
+let video: any = null;
+let related: any[] = [];
+let albums: any[] = [];
+let albumFiles: any[] = [];
+let playlistTitle = '';
+let extResult: Awaited<ReturnType<typeof fetchExternalWatchServer>> | null = null;
+
+if (isExternalMode) {
+  extResult = await fetchExternalWatchServer(env, {
+    yt: ytId,
+    l: learnId,
+    m: movieId,
+    tv: tvId,
+    s: seasonParam,
+    e: epParam,
+  });
+  video = extResult.item;
+} else {
+  const libRes = await fetchVideoServer(env, videoId, age, listId);
+  video = libRes.video;
+  related = libRes.related;
+  albums = libRes.albums;
+  albumFiles = libRes.albumFiles;
+  playlistTitle = libRes.playlistTitle;
+
+  if (video?.is_shortz) {
+    return Astro.redirect(`/shortz/${video.id}`);
+  }
+}
+
+let relatedList = related;
+if (video && relatedList.length === 0 && !isExternalMode) {
+  const fallbackFeed = await fetchFeedServer(env, { age, page: 1, filter: 'All' });
+  relatedList = fallbackFeed.videos.filter((v) => v.id !== videoId).slice(0, 15);
+}
+
+if (!video) {
+  Astro.response.status = 404;
+}
+
+const allServers = isExternalMode
+  ? (extResult?.servers || []).map((s) => ({ ...s, external: false }))
+  : video
+    ? parseServersFromUrlField(video.url)
+    : [];
+const playableServers = allServers.filter((s) => !s.external);
+const defaultServer = playableServers[0] || allServers[0] || null;
+const initialIsDirect = defaultServer?.category === 'direct';
+const initialIsGh = defaultServer?.category === 'gh';
+const initialIsEmbed = defaultServer?.category === 'embed';
+
+const channelName = isExternalMode
+  ? extResult?.mode === 'youtube'
+    ? video?.channelTitle || 'YouTube'
+    : extResult?.mode === 'learn'
+      ? 'Pixovia Learn'
+      : 'TMDB'
+  : video?.User?.name || 'Unknown Channel';
+const channelAvatar = isExternalMode
+  ? extResult?.mode === 'youtube'
+    ? 'https://img.magnific.com/premium-vector/youtube-app-round-icon-social-media-logo-vector-illustration_277909-797.jpg'
+    : extResult?.mode === 'learn'
+      ? 'https://learn.pixovia.workers.dev/apple-touch-icon.png'
+      : 'https://miro.medium.com/1*Y9-6_bh5a00rJWWoQ28NMQ.jpeg'
+  : video?.User?.image ||
+    `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(channelName)}`;
+const channelUrl = !isExternalMode && video?.userId
+  ? `/user/${video.userId}`
+  : extResult?.mode === 'youtube'
+    ? video?.channelUrl || `https://www.youtube.com/results?search_query=${encodeURIComponent(channelName)}`
+    : '#';
+const isExternalChannelLink = extResult?.mode === 'youtube';
+const tagNames: string[] = Array.isArray(video?.tags)
+  ? video.tags.map((t: any) => t.name || t.Tag?.name).filter(Boolean)
+  : Array.isArray(video?.genres)
+    ? video.genres
+    : [];
+
+const saveItemKey = isExternalMode
+  ? ytId
+    ? `yt:${ytId}`
+    : learnId
+      ? `l:${learnId}`
+      : movieId
+        ? `m:${movieId}`
+        : `tv:${tvId}`
+  : videoId;
+
+const orderedAlbumFiles =
+  !isExternalMode && albumFiles.length > 0
+    ? [video, ...albumFiles.filter((af) => af.id !== video?.id)].slice(0, 20)
+    : [];
+
+function getExternalDownloadServer(s: any) {
+  const url = (s?.url || '').trim();
+  if (!url) return null;
+  const luluMatch = url.match(/(?:luluvdo\.com|lulustream\.com)\/[ed]\/([a-zA-Z0-9_-]+)/i);
+  if (luluMatch) return { key: `dl_${s.key}_lulu`, name: 'Luluvdo (Download)', url: `https://luluvdo.com/d/${luluMatch[1]}`, category: 'external' };
+  const earnMatch = url.match(/(?:morencius\.com|earnvids\.com)\/(?:file|download|d|e)\/([a-zA-Z0-9_-]+)/i);
+  if (earnMatch) return { key: `dl_${s.key}_earn`, name: 'Earnvids (Download)', url: `https://morencius.com/download/${earnMatch[1]}`, category: 'external' };
+  const stMatch = url.match(/streamtape\.com\/[ev]\/([a-zA-Z0-9_-]+)/i);
+  if (stMatch) return { key: `dl_${s.key}_st`, name: 'Streamtape (Download)', url: `https://streamtape.com/v/${stMatch[1]}`, category: 'external' };
+  const mdMatch = url.match(/(?:mixdrop\.[a-z]+|mxdrop\.[a-z]+)\/[ef]\/([a-zA-Z0-9_-]+)/i);
+  if (mdMatch) return { key: `dl_${s.key}_md`, name: 'MixDrop (Download)', url: `https://mxdrop.click/f/${mdMatch[1]}?download`, category: 'external' };
+  return null;
+}
+
+const downloadableServers: any[] = [];
+for (const s of allServers) {
+  if (s.category === 'direct' || s.category === 'gh' || s.category === 'external') {
+    downloadableServers.push(s);
+  } else if (s.category === 'embed') {
+    const extDl = getExternalDownloadServer(s);
+    if (extDl) downloadableServers.push(extDl);
+  }
+}
+
+const fileSizeLabel = video?.fileSize
+  ? Number(video.fileSize) >= 1024 * 1024 * 1024
+    ? `${(Number(video.fileSize) / (1024 * 1024 * 1024)).toFixed(2)} GB`
+    : `${(Number(video.fileSize) / (1024 * 1024)).toFixed(2)} MB`
+  : '';
+---
+<PTubeLayout
+  title={video ? `${video.title} - PTube` : 'Video Not Found - PTube'}
+  description={video?.description || 'Watch video on Pixovia PTube.'}
+  keywords={tagNames.join(', ') || undefined}
+  ogImage={video?.thumbnail || '/favicon.svg'}
+  hideSidebar={true}
+>
+  {video ? (
+    <div class="flex flex-col min-h-screen bg-[#0f0f0f] pb-20 md:pb-0 relative">
+      <div class="flex flex-col lg:flex-row gap-6 p-0 md:p-6 lg:px-10 max-w-[1800px] mx-auto w-full">
+        <!-- Main Video Area (Left) -->
+        <div class="flex-1 lg:max-w-[70%]">
+          <!-- Server Selector (when multiple playable servers exist, matching library) -->
+          {playableServers.length > 1 && (
+            <div class="flex items-center justify-between px-3 md:px-4 py-2 bg-[#1a1a1a] border-b border-[#2a2a2a] md:rounded-t-xl flex-wrap gap-2">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="text-xs font-semibold uppercase tracking-wider text-gray-400">Servers:</span>
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  {playableServers.map((s, idx) => (
+                    <button
+                      type="button"
+                      data-server-key={s.key}
+                      data-server-url={s.url}
+                      data-server-cat={s.category}
+                      class={`px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                        idx === 0
+                          ? 'bg-blue-600 text-white shadow-sm'
+                          : 'bg-[#272727] text-gray-200 hover:bg-[#383838]'
+                      }`}
+                    >
+                      {s.name || `Server ${idx + 1}`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <span id="ptube-server-badge" class="text-xs text-gray-400 font-mono">
+                {initialIsEmbed ? 'Embed Ready' : initialIsGh ? 'Fast Stream' : 'Direct Play'}
+              </span>
+            </div>
+          )}
+
+          <!-- Unified Player Stage (Sticky on mobile, rounded on desktop) -->
+          <div class={`w-full aspect-video bg-black ${playableServers.length > 1 ? 'md:rounded-b-xl' : 'md:rounded-xl'} overflow-hidden sticky md:relative top-0 z-40 flex items-center justify-center`}>
+            <!-- CustomVideoPlayer (for direct & resolved GH streams) -->
+            <div id="ptube-custom-player-wrap" class={`w-full h-full ${initialIsDirect ? '' : 'hidden'}`}>
+              <CustomVideoPlayer
+                src={initialIsDirect ? defaultServer?.url || '' : ''}
+                poster={video.thumbnail || ''}
+                autoPlay={false}
+              />
+            </div>
+
+            <!-- Embed iframe -->
+            <iframe
+              id="ptube-embed-frame"
+              src={initialIsEmbed ? defaultServer?.url || '' : ''}
+              class={`w-full h-full border-0 ${initialIsEmbed ? '' : 'hidden'}`}
+              allowfullscreen
+              allow="autoplay; fullscreen"
+            ></iframe>
+
+            <!-- GH Pending Overlay -->
+            <div
+              id="ptube-gh-stage"
+              data-gh-id={initialIsGh ? defaultServer?.url || '' : ''}
+              class={`w-full h-full relative cursor-pointer ${initialIsGh ? '' : 'hidden'}`}
+            >
+              {video.thumbnail && (
+                <img src={video.thumbnail} alt={video.title} class="w-full h-full object-contain opacity-50" />
+              )}
+              <div class="absolute inset-0 flex flex-col items-center justify-center gap-3">
+                <button
+                  id="ptube-gh-play-btn"
+                  type="button"
+                  class="w-16 h-16 bg-red-600 rounded-full flex items-center justify-center hover:bg-red-700 transition-colors shadow-lg cursor-pointer"
+                  aria-label="Play Video"
+                >
+                  <svg class="w-8 h-8 text-white ml-1" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+                </button>
+                <span id="ptube-gh-status" class="text-xs text-gray-300 font-medium"></span>
+              </div>
+            </div>
+
+            {extResult?.mode === 'learn' && video.requiresLearningSite && (
+              <div class="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-[#121212]">
+                <div class="w-12 h-12 rounded-2xl bg-blue-600/20 text-blue-400 flex items-center justify-center mb-3">
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+                </div>
+                <p class="text-white font-semibold text-base sm:text-lg mb-1">Watch on Pixovia Learn</p>
+                <p class="text-gray-400 text-xs sm:text-sm max-w-md mb-4">
+                  This lecture must be opened through the Pixovia Learn platform.
+                </p>
+                <a
+                  href={video.learnUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition-colors"
+                >
+                  <span>Open on Pixovia Learn</span>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+                </a>
+              </div>
+            )}
+          </div>
+
+          <div class="px-4 md:px-0">
+            <h1 class="text-xl md:text-2xl font-bold text-white mb-4 mt-4 leading-tight">{video.title}</h1>
+
+            <!-- Action Row -->
+            <div class="flex flex-col md:flex-row justify-between md:items-center gap-4 mb-5">
+              <!-- Channel Info -->
+              <div class="flex items-center gap-4 shrink-0">
+                <a
+                  href={channelUrl}
+                  target={isExternalChannelLink ? '_blank' : undefined}
+                  rel={isExternalChannelLink ? 'noopener noreferrer' : undefined}
+                  class="shrink-0"
+                >
+                  <img src={channelAvatar} alt={channelName} class="w-10 h-10 md:w-11 md:h-11 rounded-full object-cover bg-[#272727]" />
+                </a>
+                <div class="flex flex-col min-w-0">
+                  <a
+                    href={channelUrl}
+                    target={isExternalChannelLink ? '_blank' : undefined}
+                    rel={isExternalChannelLink ? 'noopener noreferrer' : undefined}
+                    class="font-bold text-white text-[15px] hover:text-blue-400 transition-colors truncate"
+                  >
+                    {channelName}
+                  </a>
+                  <p class="text-[#aaaaaa] text-xs truncate">
+                    {!isExternalMode && video.User?.username
+                      ? `@${video.User.username}`
+                      : extResult?.mode === 'youtube'
+                        ? 'YouTube'
+                        : extResult?.mode === 'learn'
+                          ? 'Educational Lecture'
+                          : extResult?.mode === 'movie' || extResult?.mode === 'tv'
+                            ? `${video.rating ? `★ ${video.rating} • ` : ''}TMDB`
+                            : 'Creator'}
+                  </p>
+                </div>
+                {!isExternalMode && (
+                  <button
+                    id="ptube-watch-sub-btn"
+                    data-channel-id={video.userId || ''}
+                    data-channel-name={channelName}
+                    data-channel-avatar={channelAvatar}
+                    type="button"
+                    class="bg-white text-black hover:bg-gray-200 font-bold px-4 py-2 rounded-full ml-auto md:ml-4 text-sm transition-colors shrink-0 cursor-pointer"
+                  >
+                    Subscribe
+                  </button>
+                )}
+              </div>
+
+              <!-- Action Buttons -->
+              <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 -mx-4 px-4 md:mx-0 md:px-0 mt-1 md:mt-0">
+                {!isExternalMode && (
+                  <div class="flex items-center bg-[#272727] rounded-full shrink-0 h-9 md:h-10">
+                    <button id="ptube-like-btn" type="button" class="flex items-center gap-2 px-3 md:px-4 h-full hover:bg-[#3f3f3f] rounded-l-full border-r border-[#3f3f3f] text-white transition-colors cursor-pointer">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>
+                      <span id="ptube-like-count" data-raw-count={video.likeCount || 0} class="text-sm font-medium">{formatCount(video.likeCount)}</span>
+                    </button>
+                    <button id="ptube-dislike-btn" type="button" class="flex items-center gap-2 px-3 md:px-4 h-full hover:bg-[#3f3f3f] rounded-r-full text-white transition-colors cursor-pointer">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>
+                      <span id="ptube-dislike-count" data-raw-count={video.dislikeCount || 0} class="text-sm font-medium">{formatCount(video.dislikeCount)}</span>
+                    </button>
+                  </div>
+                )}
+
+                <button id="ptube-share-btn" type="button" class="flex items-center gap-2 bg-[#272727] hover:bg-[#3f3f3f] px-3 md:px-4 h-9 md:h-10 rounded-full shrink-0 text-white text-sm transition-colors cursor-pointer">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+                  <span id="ptube-share-label" class="hidden sm:inline">Share</span>
+                </button>
+
+                {!isExternalMode && !video.is_live && downloadableServers.length > 0 && (
+                  <button
+                    id="ptube-download-btn"
+                    type="button"
+                    class="flex items-center gap-2 bg-[#272727] hover:bg-[#3f3f3f] px-3 md:px-4 h-9 md:h-10 rounded-full shrink-0 text-white text-sm transition-colors cursor-pointer"
+                    title="Download"
+                  >
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                    <span class="hidden sm:inline font-medium">Download</span>
+                  </button>
+                )}
+
+                {extResult?.mode === 'learn' && extResult.attachments && extResult.attachments.length > 0 && (
+                  <button
+                    id="ptube-attachments-btn"
+                    type="button"
+                    class="flex items-center gap-2 bg-[#272727] hover:bg-[#3f3f3f] px-3 md:px-4 h-9 md:h-10 rounded-full shrink-0 text-white text-sm font-medium transition-colors cursor-pointer"
+                    title="Attachments"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                    <span>Attachments</span>
+                  </button>
+                )}
+
+                {extResult?.mode === 'learn' && video.learnUrl && (
+                  <a
+                    href={video.learnUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 px-3 md:px-4 h-9 md:h-10 rounded-full shrink-0 text-white text-sm font-medium transition-colors"
+                    title="Open on Pixovia Learn"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+                    <span class="hidden sm:inline">Open in Learn</span>
+                  </a>
+                )}
+
+                <button id="ptube-save-btn" type="button" class="flex items-center gap-2 bg-[#272727] hover:bg-[#3f3f3f] px-3 md:px-4 h-9 md:h-10 rounded-full shrink-0 text-white transition-colors cursor-pointer">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 12H3"/><path d="M16 6H3"/><path d="M12 18H3"/><path d="m16 12 5 3-5 3v-6Z"/></svg>
+                  <span class="text-sm font-medium">Save</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Description Box (Clickable to expand / open sheet) -->
+            <div id="ptube-desc-box" class="bg-[#272727] rounded-xl p-3 text-sm hover:bg-[#3f3f3f] transition-colors cursor-pointer mb-6">
+              <div class="font-bold mb-1 text-white flex items-center gap-1">
+                <span>{formatCount(video.views)} views</span>
+                <span>•</span>
+                <span>{timeAgo(video.createdAt)}</span>
+                <span id="ptube-desc-more-label" class="ml-auto text-xs text-gray-400">...more</span>
+              </div>
+              <p id="ptube-desc-text" class="text-white whitespace-pre-wrap line-clamp-2">
+                {video.description || 'No description provided.'}
+              </p>
+              {tagNames.length > 0 && (
+                <div class="hidden md:flex flex-wrap gap-2 mt-3">
+                  {tagNames.map((t) => (
+                    <a href={`/hashtag/${encodeURIComponent(t)}`} class="text-blue-400 text-xs hover:underline">
+                      #{t}
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <!-- Mobile Album / Playlist Card -->
+            {orderedAlbumFiles.length > 0 && (
+              <div class="md:hidden mt-4 mb-6 bg-[#212121] border border-[#3f3f3f] rounded-xl overflow-hidden flex flex-col">
+                <div class="p-4 border-b border-[#3f3f3f] bg-[#272727] flex justify-between items-center">
+                  <h3 class="text-white font-bold text-base truncate">{playlistTitle || albums[0]?.name || 'Playlist'}</h3>
+                  <a href={`/album?list=${listId || albums[0]?.id}`} class="text-blue-400 text-xs border border-[#3f3f3f] rounded-full px-3 py-1">
+                    View all
+                  </a>
+                </div>
+                <div class="flex flex-col max-h-[240px] overflow-y-auto">
+                  {orderedAlbumFiles.map((af, i) => (
+                    <a
+                      href={`/watch?v=${af.id}&list=${listId || albums[0]?.id}`}
+                      class={`flex gap-3 p-3 hover:bg-[#3f3f3f] transition-colors ${af.id === video.id ? 'bg-[#3f3f3f]' : ''}`}
+                    >
+                      <div class="text-white text-xs w-4 flex items-center justify-center shrink-0">
+                        {af.id === video.id ? '▶' : i + 1}
+                      </div>
+                      <div class="w-[100px] aspect-video rounded overflow-hidden shrink-0 bg-[#272727]">
+                        <img src={af.thumbnail || `https://picsum.photos/seed/${af.id}/320/180`} class="w-full h-full object-cover" />
+                      </div>
+                      <div class="flex flex-col min-w-0 justify-center">
+                        <h4 class="text-white text-sm font-medium line-clamp-2 leading-snug">{af.title}</h4>
+                        <span class="text-[#aaaaaa] text-xs truncate">{af.User?.name || channelName}</span>
+                      </div>
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {!isExternalMode && (
+              <div
+                id="ptube-comments-section"
+                data-file-id={video.id}
+                data-author-id={video.userId || ''}
+                class="mt-6 mb-6 lg:mb-0"
+              >
+              <div class="flex items-center justify-between mb-4">
+                <h2 class="text-white font-bold text-lg flex items-center gap-2">
+                  <span>Comments</span>
+                  <span id="ptube-comments-count" class="text-sm font-medium text-[#aaaaaa]"></span>
+                </h2>
+              </div>
+
+              <!-- Non-logged-in Gate -->
+              <div id="ptube-comments-auth-gate" class="bg-[#212121] border border-[#383838] rounded-xl p-5 flex flex-col sm:flex-row items-center justify-between gap-3">
+                <div>
+                  <p class="text-white text-sm font-medium">Comments are only visible to signed-in users.</p>
+                  <p class="text-[#aaaaaa] text-xs mt-0.5">Sign in with your Pixovia account to view and post comments.</p>
+                </div>
+                <button
+                  id="ptube-comments-signin-btn"
+                  type="button"
+                  class="px-4 py-2 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shrink-0 cursor-pointer transition-colors"
+                >
+                  Sign in
+                </button>
+              </div>
+
+              <!-- Logged-in Comments UI -->
+              <div id="ptube-comments-body" class="hidden space-y-5">
+                <!-- Composer -->
+                <div class="flex gap-3 items-start">
+                  <img
+                    id="ptube-comment-user-avatar"
+                    src="https://ui-avatars.com/api/?name=U&background=3ea6ff&color=fff"
+                    alt=""
+                    class="w-9 h-9 rounded-full object-cover shrink-0 bg-[#272727]"
+                  />
+                  <div class="flex-1 min-w-0">
+                    <textarea
+                      id="ptube-comment-input"
+                      rows="2"
+                      placeholder="Add a comment..."
+                      class="w-full bg-transparent border-b border-[#3f3f3f] focus:border-white text-white text-sm py-1.5 outline-none resize-none placeholder-[#888]"
+                    ></textarea>
+
+                    <div id="ptube-comment-gif-preview" class="hidden mt-2 relative w-fit rounded-xl overflow-hidden border border-[#3f3f3f] bg-[#181818]">
+                      <img id="ptube-comment-gif-img" src="" alt="Selected GIF" class="h-32 w-auto object-contain block" />
+                      <button
+                        id="ptube-comment-gif-clear"
+                        type="button"
+                        class="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/70 text-white text-xs flex items-center justify-center hover:bg-black cursor-pointer"
+                        aria-label="Remove GIF"
+                      >
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                      </button>
+                    </div>
+
+                    <div class="flex items-center justify-between mt-2">
+                      <button
+                        id="ptube-comment-gif-btn"
+                        type="button"
+                        class="px-3 py-1.5 rounded-full bg-[#272727] hover:bg-[#3f3f3f] text-xs font-semibold text-gray-200 cursor-pointer transition-colors"
+                      >
+                        GIF
+                      </button>
+                      <button
+                        id="ptube-comment-submit-btn"
+                        type="button"
+                        class="px-4 py-1.5 rounded-full bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer transition-colors"
+                      >
+                        Comment
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Comments List -->
+                <div id="ptube-comments-list" class="space-y-4">
+                  <div class="text-sm text-[#aaaaaa]">Loading comments...</div>
+                </div>
+              </div>
+            </div>
+            )}
+          </div>
+        </div>
+
+        <!-- Related Videos, Topic Playlist, TV Seasons/Episodes & Desktop Playlist (Right Column) -->
+        <div class="w-full lg:w-[30%] lg:min-w-[380px] flex flex-col px-4 md:px-0 mt-2 lg:mt-0 pt-5 lg:pt-0 border-t border-[#272727] lg:border-t-0">
+          {extResult?.mode === 'learn' && extResult.topicLectures && extResult.topicLectures.length > 0 && (
+            <div class="flex flex-col mb-4 bg-[#212121] border border-[#3f3f3f] rounded-xl overflow-hidden">
+              <div class="p-4 border-b border-[#3f3f3f] bg-[#272727] flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <h3 class="text-white font-bold text-base truncate">{extResult.topicTitle || 'Topic Lectures'}</h3>
+                  <p class="text-[#aaaaaa] text-xs mt-0.5">{extResult.topicLectures.length} lectures</p>
+                </div>
+              </div>
+              <div class="flex flex-col max-h-[420px] overflow-y-auto py-2">
+                {extResult.topicLectures.map((lec: any, idx: number) => {
+                  const isCur = String(lec.id) === String(video.id);
+                  return (
+                    <a
+                      href={`/watch?l=${encodeURIComponent(lec.id)}`}
+                      class={`flex gap-3 px-4 py-2 hover:bg-[#3f3f3f] transition-colors ${isCur ? 'bg-[#3f3f3f]' : ''}`}
+                    >
+                      <div class="text-white text-xs w-5 flex items-center justify-center shrink-0 font-semibold">
+                        {isCur ? '▶' : idx + 1}
+                      </div>
+                      <div class="w-[100px] aspect-video rounded overflow-hidden shrink-0 bg-[#272727] relative">
+                        {lec.thumbnail && (
+                          <img src={lec.thumbnail} alt="" class="w-full h-full object-cover" loading="lazy" />
+                        )}
+                        {fmtDur(lec.duration) && (
+                          <span class="absolute bottom-1 right-1 bg-black/85 text-white text-[10px] px-1 rounded">
+                            {fmtDur(lec.duration)}
+                          </span>
+                        )}
+                      </div>
+                      <div class="flex flex-col min-w-0 justify-center">
+                        <h4 class={`text-sm font-medium line-clamp-2 leading-snug ${isCur ? 'text-blue-400' : 'text-white'}`}>
+                          {lec.title}
+                        </h4>
+                      </div>
+                    </a>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {extResult?.mode === 'tv' && (
+            <div class="flex flex-col mb-4 bg-[#212121] border border-[#3f3f3f] rounded-xl overflow-hidden">
+              <div class="p-4 border-b border-[#3f3f3f] bg-[#272727] flex items-center justify-between gap-2">
+                <h3 class="text-white font-bold text-base truncate">{video.showTitle || 'Episodes'}</h3>
+                {extResult.seasons && extResult.seasons.length > 0 && (
+                  <select
+                    id="ptube-tv-season-select"
+                    data-tv-id={tvId}
+                    class="bg-[#181818] text-white text-xs px-2.5 py-1.5 rounded-lg border border-[#3f3f3f] outline-none cursor-pointer"
+                  >
+                    {extResult.seasons.map((sn: any) => (
+                      <option value={sn.season_number} selected={Number(sn.season_number) === Number(extResult?.seasonNum)}>
+                        Season {sn.season_number}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+              <div class="flex flex-col max-h-[420px] overflow-y-auto py-2">
+                {(extResult.episodes || []).map((ep: any) => {
+                  const epNum = Number(ep.episode_number);
+                  const isCur = epNum === Number(extResult?.episodeNum);
+                  return (
+                    <a
+                      href={`/watch?tv=${encodeURIComponent(tvId)}&s=${extResult?.seasonNum || 1}&e=${epNum}`}
+                      class={`flex gap-3 px-4 py-2 hover:bg-[#3f3f3f] transition-colors ${isCur ? 'bg-[#3f3f3f]' : ''}`}
+                    >
+                      <div class="text-white text-xs w-5 flex items-center justify-center shrink-0 font-semibold">
+                        {isCur ? '▶' : epNum}
+                      </div>
+                      <div class="w-[100px] aspect-video rounded overflow-hidden shrink-0 bg-[#272727]">
+                        {ep.still_path && (
+                          <img src={`https://image.tmdb.org/t/p/w300${ep.still_path}`} alt="" class="w-full h-full object-cover" loading="lazy" />
+                        )}
+                      </div>
+                      <div class="flex flex-col min-w-0 justify-center">
+                        <h4 class={`text-sm font-medium line-clamp-2 leading-snug ${isCur ? 'text-blue-400' : 'text-white'}`}>
+                          {ep.name || `Episode ${epNum}`}
+                        </h4>
+                      </div>
+                    </a>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          {orderedAlbumFiles.length > 0 && (
+            <div class="hidden md:flex flex-col mb-4 bg-[#212121] border border-[#3f3f3f] rounded-xl overflow-hidden">
+              <div class="p-4 border-b border-[#3f3f3f] bg-[#272727] flex justify-between items-center">
+                <div>
+                  <h3 class="text-white font-bold text-base truncate max-w-[220px]">{playlistTitle || albums[0]?.name || 'Playlist'}</h3>
+                  <p class="text-[#aaaaaa] text-xs mt-0.5">{orderedAlbumFiles.length} videos</p>
+                </div>
+                <a href={`/playlist?list=${listId || albums[0]?.id}`} class="text-blue-400 hover:text-blue-300 text-xs border border-[#3f3f3f] rounded-full px-3 py-1">
+                  View all
+                </a>
+              </div>
+              <div class="flex flex-col max-h-[360px] overflow-y-auto py-2">
+                {orderedAlbumFiles.map((af, i) => (
+                  <a
+                    href={`/watch?v=${af.id}&list=${listId || albums[0]?.id}`}
+                    class={`flex gap-3 px-4 py-2 hover:bg-[#3f3f3f] transition-colors ${af.id === video.id ? 'bg-[#3f3f3f]' : ''}`}
+                  >
+                    <div class="text-white text-xs w-4 flex items-center justify-center shrink-0">
+                      {af.id === video.id ? '▶' : i + 1}
+                    </div>
+                    <div class="w-[110px] aspect-video rounded overflow-hidden shrink-0 bg-[#272727]">
+                      <img src={af.thumbnail || `https://picsum.photos/seed/${af.id}/320/180`} class="w-full h-full object-cover" />
+                    </div>
+                    <div class="flex flex-col min-w-0 justify-center">
+                      <h4 class={`text-sm font-medium line-clamp-2 leading-snug ${af.id === video.id ? 'text-blue-400' : 'text-white'}`}>{af.title}</h4>
+                      <span class="text-[#aaaaaa] text-xs truncate">{af.User?.name || channelName}</span>
+                    </div>
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div class="flex flex-col gap-3">
+            {relatedList.map((rel, idx) => (
+              <a href={`/watch?v=${rel.id}`} class={`flex gap-2.5 group cursor-pointer w-full ${idx >= 6 ? 'hidden md:flex' : ''}`}>
+                <div class="relative w-[160px] shrink-0 aspect-video rounded-xl overflow-hidden bg-[#272727]">
+                  <img src={rel.thumbnail || `https://picsum.photos/seed/${rel.id}/640/360`} alt={rel.title} class="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                  {fmtDur(rel.duration) && (
+                    <div class="absolute bottom-1 right-1 bg-black/80 text-white text-[10px] font-medium px-1.5 py-0.5 rounded">
+                      {fmtDur(rel.duration)}
+                    </div>
+                  )}
+                </div>
+                <div class="flex flex-col flex-1 min-w-0 pr-2">
+                  <h4 class="text-white text-sm font-medium line-clamp-2 mb-1 group-hover:text-blue-400 leading-snug" title={rel.title}>{rel.title}</h4>
+                  <span class="text-[#aaaaaa] text-xs truncate">{rel.User?.name || 'Pixovia User'}</span>
+                  <span class="text-[#aaaaaa] text-xs truncate">{formatCount(rel.views)} views • {timeAgo(rel.createdAt)}</span>
+                </div>
+              </a>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <!-- Auth Required Notice for Like/Dislike -->
+      <div id="ptube-auth-toast" class="hidden fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-[220] bg-[#282828] border border-[#3f3f3f] text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 text-sm">
+        <span>Please sign in to like or dislike videos.</span>
+        <button id="ptube-toast-signin" type="button" class="px-3 py-1.5 rounded-full bg-blue-600 hover:bg-blue-700 text-xs font-semibold cursor-pointer">
+          Sign in
+        </button>
+      </div>
+
+      {extResult?.mode === 'learn' && extResult.attachments && extResult.attachments.length > 0 && (
+        <div id="ptube-attachments-modal" class="hidden fixed inset-0 z-[210] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <div class="bg-[#212121] border border-[#383838] rounded-2xl shadow-2xl w-full max-w-md overflow-hidden">
+            <div class="flex items-center justify-between px-5 py-4 border-b border-[#383838] bg-[#282828]">
+              <h3 class="text-white font-bold text-base">Lecture Attachments</h3>
+              <button id="ptube-attachments-close" type="button" class="text-gray-400 hover:text-white p-1 cursor-pointer">✕</button>
+            </div>
+            <div class="p-4 space-y-2.5 max-h-[70vh] overflow-y-auto">
+              {extResult.attachments.map((att) => (
+                <a
+                  href={att.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#181818] border border-[#303030] hover:border-blue-500 transition-colors"
+                >
+                  <span class="text-sm text-white font-medium truncate">{att.title}</span>
+                  <span class="text-xs text-blue-400 font-semibold shrink-0">Open</span>
+                </a>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <!-- Giphy Picker Modal -->
+      <div id="ptube-giphy-modal" class="hidden fixed inset-0 z-[230] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-sm">
+        <div class="w-full sm:max-w-md bg-[#212121] border border-[#383838] rounded-t-2xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden max-h-[80vh] sm:max-h-[520px]">
+          <div class="p-3 border-b border-[#383838] flex items-center gap-2 bg-[#282828]">
+            <input
+              id="ptube-giphy-search"
+              type="text"
+              placeholder="Search GIPHY..."
+              class="flex-1 bg-[#181818] border border-[#3f3f3f] rounded-lg px-3 py-2 text-sm text-white placeholder-[#888] outline-none focus:border-blue-500"
+            />
+            <button id="ptube-giphy-close" type="button" class="text-gray-400 hover:text-white px-2 py-1 cursor-pointer">✕</button>
+          </div>
+          <div class="flex-1 overflow-y-auto p-3 min-h-[260px]">
+            <div id="ptube-giphy-grid" class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              <div class="col-span-full text-center text-xs text-[#aaaaaa] py-8">Loading GIFs...</div>
+            </div>
+          </div>
+          <div class="px-3 py-1.5 border-t border-[#383838] bg-[#181818] text-[10px] text-[#888] text-right">
+            Powered by GIPHY
+          </div>
+        </div>
+      </div>
+
+      <!-- Download Servers Modal (matching library FileActionButtons) -->
+      <div id="ptube-download-modal" class="hidden fixed inset-0 z-[200] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+        <div class="bg-[#212121] rounded-2xl shadow-2xl border border-[#383838] w-full max-w-lg overflow-hidden flex flex-col max-h-[85vh]">
+          <div class="flex items-center justify-between px-5 py-4 border-b border-[#383838] bg-[#282828]">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-8 h-8 rounded-lg bg-blue-600/20 flex items-center justify-center text-blue-400 shrink-0">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              </div>
+              <div class="min-w-0">
+                <h3 class="font-bold text-white text-sm sm:text-base">Select Download Server</h3>
+                <p class="text-xs text-gray-400 truncate">
+                  {video.title} {fileSizeLabel ? `(${fileSizeLabel})` : ''}
+                </p>
+              </div>
+            </div>
+            <button id="ptube-download-close" type="button" class="text-gray-400 hover:text-white p-1 cursor-pointer">✕</button>
+          </div>
+          <div class="p-4 overflow-y-auto space-y-2.5">
+            {downloadableServers.map((s, idx) => (
+              <div class="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#181818] border border-[#303030] hover:border-[#444]">
+                <div class="min-w-0">
+                  <div class="text-sm font-semibold text-white truncate">{s.name || `Server ${idx + 1}`}</div>
+                  <div class="text-[11px] text-gray-400">
+                    {s.category === 'gh' ? 'High-Speed Cloud Storage' : s.category === 'external' ? 'External Host Page' : 'Direct File Link'}
+                  </div>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  {s.category === 'direct' && (
+                    <button
+                      type="button"
+                      data-copy-dl-url={s.url}
+                      class="px-3 py-1.5 rounded-lg bg-[#2a2a2a] hover:bg-[#383838] text-xs font-medium text-gray-200 cursor-pointer"
+                    >
+                      Copy
+                    </button>
+                  )}
+                  {s.category === 'gh' ? (
+                    <button
+                      type="button"
+                      data-gh-dl-id={s.url}
+                      class="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs font-semibold text-white cursor-pointer"
+                    >
+                      Download
+                    </button>
+                  ) : (
+                    <a
+                      href={s.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      download={s.category === 'direct' ? true : undefined}
+                      class="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs font-semibold text-white"
+                    >
+                      {s.category === 'external' ? 'Open' : 'Download'}
+                    </a>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <!-- Save to Playlist Modal -->
+      <div id="ptube-save-modal" class="hidden fixed inset-0 z-[200] flex items-center justify-center bg-black/60 backdrop-blur-sm">
+        <div class="bg-[#212121] p-6 rounded-xl w-[90%] max-w-sm shadow-2xl border border-[#383838] flex flex-col max-h-[80vh]">
+          <div class="flex justify-between items-center mb-4">
+            <h2 class="text-white text-lg font-bold">Save video to...</h2>
+            <button id="ptube-save-close" type="button" class="text-gray-400 hover:text-white cursor-pointer">✕</button>
+          </div>
+          <div id="ptube-save-list" class="flex-1 overflow-y-auto space-y-3 mb-4 text-sm text-white"></div>
+          <div class="pt-4 border-t border-[#383838] flex items-center gap-2">
+            <input id="ptube-new-pl-input" type="text" placeholder="New playlist name..." class="flex-1 bg-transparent border-b border-gray-500 focus:border-white text-white py-1 text-sm outline-none" />
+            <button id="ptube-new-pl-btn" type="button" class="text-blue-400 hover:text-blue-300 font-medium text-sm cursor-pointer">Create</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Mobile Description Bottom Sheet Modal -->
+      <div id="ptube-desc-modal" class="hidden md:hidden fixed inset-0 z-[100]">
+        <div id="ptube-desc-backdrop" class="fixed inset-0 bg-black/60"></div>
+        <div class="fixed bottom-0 left-0 right-0 bg-[#212121] rounded-t-2xl z-10 flex flex-col h-[70vh] shadow-2xl animate-slide-up">
+          <div class="flex items-center justify-between p-4 border-b border-[#3f3f3f]">
+            <h3 class="text-white font-bold text-lg">Description</h3>
+            <button id="ptube-desc-close" type="button" class="text-white hover:bg-[#3f3f3f] p-1.5 rounded-full cursor-pointer">✕</button>
+          </div>
+          <div class="flex-1 overflow-y-auto p-4">
+            <h2 class="text-white font-bold text-lg leading-snug mb-4">{video.title}</h2>
+            <div class="flex gap-2 mb-6">
+              <div class="flex-1 bg-[#272727] rounded-xl flex flex-col items-center justify-center py-3">
+                <span class="text-white font-bold text-lg">{formatCount(video.likeCount)}</span>
+                <span class="text-[#aaaaaa] text-xs">Likes</span>
+              </div>
+              <div class="flex-1 bg-[#272727] rounded-xl flex flex-col items-center justify-center py-3">
+                <span class="text-white font-bold text-lg">{formatCount(video.views)}</span>
+                <span class="text-[#aaaaaa] text-xs">Views</span>
+              </div>
+              <div class="flex-1 bg-[#272727] rounded-xl flex flex-col items-center justify-center py-3">
+                <span class="text-white font-bold text-lg">{new Date(video.createdAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}</span>
+                <span class="text-[#aaaaaa] text-xs">{new Date(video.createdAt).getFullYear()}</span>
+              </div>
+            </div>
+            {tagNames.length > 0 && (
+              <div class="flex flex-wrap gap-2 mb-4 bg-[#272727] p-3 rounded-xl">
+                {tagNames.map((t) => (
+                  <a href={`/hashtag/${encodeURIComponent(t)}`} class="text-blue-400 font-medium text-sm hover:underline">#{t}</a>
+                ))}
+              </div>
+            )}
+            <div class="bg-[#272727] p-3 rounded-xl text-white text-sm whitespace-pre-wrap">
+              {video.description || 'No description available for this video.'}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  ) : (
+    <div class="max-w-xl mx-auto py-20 px-4 text-center">
+      <h1 class="text-2xl font-bold text-white mb-2">Video Not Found</h1>
+      <p class="text-yt-spec-text-secondary mb-6">This video may have been removed or is unavailable.</p>
+      <a href="/" class="px-5 py-2.5 rounded-full bg-white text-black font-semibold text-sm">Back to Home</a>
+    </div>
+  )}
+
+  <script>
+    import { getPTubeAuthClient, signInWithPAuth } from '../../lib/supabaseClient';
+    import { recordWatchKeywords } from '../../lib/watchKeywords';
+
+    const watchTitleText = document.querySelector('h1')?.textContent?.trim() || '';
+    if (watchTitleText) {
+      recordWatchKeywords(watchTitleText, false);
+    }
+
+    const likeBtn = document.getElementById('ptube-like-btn');
+    const dislikeBtn = document.getElementById('ptube-dislike-btn');
+    const likeCountEl = document.getElementById('ptube-like-count');
+    const dislikeCountEl = document.getElementById('ptube-dislike-count');
+    const authToast = document.getElementById('ptube-auth-toast');
+    const toastSignIn = document.getElementById('ptube-toast-signin');
+
+    const rootEl = document.getElementById('ptube-gh-stage');
+    const vId = new URLSearchParams(window.location.search).get('v') || window.location.pathname.split('/').pop() || '';
+    const sb = getPTubeAuthClient();
+
+    let currentVote: 'like' | 'dislike' | 'none' = 'none';
+    let rawLikeCount = Number(likeCountEl?.getAttribute('data-raw-count') || 0) || 0;
+    let rawDislikeCount = Number(dislikeCountEl?.getAttribute('data-raw-count') || 0) || 0;
+
+    function fmtVoteCount(num: number): string {
+      if (!num) return '0';
+      if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+      if (num >= 1_000) return `${(num / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
+      return String(num);
+    }
+
+    function syncVoteStyles() {
+      if (likeBtn) {
+        likeBtn.classList.toggle('text-blue-400', currentVote === 'like');
+        likeBtn.classList.toggle('text-white', currentVote !== 'like');
+      }
+      if (dislikeBtn) {
+        dislikeBtn.classList.toggle('text-red-400', currentVote === 'dislike');
+        dislikeBtn.classList.toggle('text-white', currentVote !== 'dislike');
+      }
+    }
+
+    function showAuthNeeded() {
+      authToast?.classList.remove('hidden');
+      setTimeout(() => authToast?.classList.add('hidden'), 4500);
+    }
+
+    toastSignIn?.addEventListener('click', () => signInWithPAuth());
+
+    async function loadUserVote() {
+      if (!sb || !vId) return;
+      const { data: { session } } = await sb.auth.getSession();
+      if (!session?.access_token) return;
+      try {
+        const res = await fetch(`/api/like?id=${encodeURIComponent(vId)}`, {
+          headers: { Authorization: `Bearer ${session.access_token}` },
+        });
+        if (res.ok) {
+          const data: any = await res.json();
+          if (data?.action) {
+            currentVote = data.action;
+            syncVoteStyles();
+          }
+        }
+      } catch {}
+    }
+
+    async function submitVote(target: 'like' | 'dislike') {
+      if (!sb) {
+        showAuthNeeded();
+        return;
+      }
+      const { data: { session } } = await sb.auth.getSession();
+      if (!session?.access_token) {
+        showAuthNeeded();
+        return;
+      }
+
+      const prevVote = currentVote;
+      const prevLike = rawLikeCount;
+      const prevDislike = rawDislikeCount;
+      const nextAction = prevVote === target ? 'none' : target;
+
+      // Optimistic count & style update
+      if (prevVote === 'like') rawLikeCount = Math.max(0, rawLikeCount - 1);
+      if (prevVote === 'dislike') rawDislikeCount = Math.max(0, rawDislikeCount - 1);
+      if (nextAction === 'like') rawLikeCount += 1;
+      if (nextAction === 'dislike') rawDislikeCount += 1;
+      currentVote = nextAction;
+      if (likeCountEl) likeCountEl.textContent = fmtVoteCount(rawLikeCount);
+      if (dislikeCountEl) dislikeCountEl.textContent = fmtVoteCount(rawDislikeCount);
+      syncVoteStyles();
+
+      try {
+        const res = await fetch('/api/like', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({ fileId: vId, action: nextAction }),
+        });
+        if (res.status === 401) {
+          currentVote = prevVote;
+          rawLikeCount = prevLike;
+          rawDislikeCount = prevDislike;
+          if (likeCountEl) likeCountEl.textContent = fmtVoteCount(rawLikeCount);
+          if (dislikeCountEl) dislikeCountEl.textContent = fmtVoteCount(rawDislikeCount);
+          syncVoteStyles();
+          if (currentVote === 'like' && watchTitleText) {
+            recordWatchKeywords(watchTitleText, true);
+          }
+          showAuthNeeded();
+          return;
+        }
+        if (res.ok) {
+          const data: any = await res.json();
+          currentVote = data.action || nextAction;
+          rawLikeCount = Number(data.likeCount ?? rawLikeCount) || 0;
+          rawDislikeCount = Number(data.dislikeCount ?? rawDislikeCount) || 0;
+          if (likeCountEl) likeCountEl.textContent = fmtVoteCount(rawLikeCount);
+          if (dislikeCountEl) dislikeCountEl.textContent = fmtVoteCount(rawDislikeCount);
+          syncVoteStyles();
+          if (currentVote === 'like' && watchTitleText) {
+            recordWatchKeywords(watchTitleText, true);
+          }
+        } else {
+          currentVote = prevVote;
+          rawLikeCount = prevLike;
+          rawDislikeCount = prevDislike;
+          if (likeCountEl) likeCountEl.textContent = fmtVoteCount(rawLikeCount);
+          if (dislikeCountEl) dislikeCountEl.textContent = fmtVoteCount(rawDislikeCount);
+          syncVoteStyles();
+          if (currentVote === 'like' && watchTitleText) {
+            recordWatchKeywords(watchTitleText, true);
+          }
+        }
+      } catch {
+        currentVote = prevVote;
+        rawLikeCount = prevLike;
+        rawDislikeCount = prevDislike;
+        if (likeCountEl) likeCountEl.textContent = fmtVoteCount(rawLikeCount);
+        if (dislikeCountEl) dislikeCountEl.textContent = fmtVoteCount(rawDislikeCount);
+        syncVoteStyles();
+      }
+    }
+
+    likeBtn?.addEventListener('click', () => submitVote('like'));
+    dislikeBtn?.addEventListener('click', () => submitVote('dislike'));
+    loadUserVote();
+
+    // Download modal
+    const dlModal = document.getElementById('ptube-download-modal');
+    document.getElementById('ptube-download-btn')?.addEventListener('click', () => dlModal?.classList.remove('hidden'));
+    document.getElementById('ptube-download-close')?.addEventListener('click', () => dlModal?.classList.add('hidden'));
+    dlModal?.addEventListener('click', (e) => {
+      if (e.target === dlModal) dlModal.classList.add('hidden');
+    });
+
+    document.querySelectorAll('[data-copy-dl-url]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const u = (btn as HTMLElement).getAttribute('data-copy-dl-url') || '';
+        try {
+          await navigator.clipboard.writeText(u);
+          btn.textContent = 'Copied!';
+          setTimeout(() => { btn.textContent = 'Copy'; }, 2000);
+        } catch {}
+      });
+    });
+
+    document.querySelectorAll('[data-gh-dl-id]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const ghId = (btn as HTMLElement).getAttribute('data-gh-dl-id') || '';
+        const env = (window as any).__PTUBE_ENV__ || {};
+        btn.textContent = 'Preparing...';
+        try {
+          const activeAge = localStorage.getItem('ptube_user_age') || '13';
+          const res = await fetch(`${env.apiUrl || 'https://ptube-api.pixovia.workers.dev'}/api/generate-url`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-User-Age': activeAge },
+            body: JSON.stringify({ fileId: ghId, captchaToken: 'skip' }),
+          });
+          const data: any = await res.json();
+          const dlUrl = data?.downloadUrl || data?.url;
+          if (dlUrl) {
+            window.open(dlUrl, '_blank', 'noopener,noreferrer');
+          }
+        } catch {}
+        btn.textContent = 'Download';
+      });
+    });
+
+    // ---------------- Comments & Giphy Picker ----------------
+    const GIPHY_API_KEY = 'lGom054jBZqj8cveSo8xkeZgIB2p4NBj';
+    const commentsSection = document.getElementById('ptube-comments-section');
+    const commentFileId = commentsSection?.getAttribute('data-file-id') || vId;
+    const videoAuthorId = commentsSection?.getAttribute('data-author-id') || '';
+    const commentsCountEl = document.getElementById('ptube-comments-count');
+    const commentsGate = document.getElementById('ptube-comments-auth-gate');
+    const commentsBody = document.getElementById('ptube-comments-body');
+    const commentsListEl = document.getElementById('ptube-comments-list');
+    const commentsSignInBtn = document.getElementById('ptube-comments-signin-btn');
+    const commentUserAvatar = document.getElementById('ptube-comment-user-avatar') as HTMLImageElement | null;
+    const commentInput = document.getElementById('ptube-comment-input') as HTMLTextAreaElement | null;
+    const commentSubmitBtn = document.getElementById('ptube-comment-submit-btn') as HTMLButtonElement | null;
+    const commentGifBtn = document.getElementById('ptube-comment-gif-btn');
+    const commentGifPreview = document.getElementById('ptube-comment-gif-preview');
+    const commentGifImg = document.getElementById('ptube-comment-gif-img') as HTMLImageElement | null;
+    const commentGifClear = document.getElementById('ptube-comment-gif-clear');
+
+    const giphyModal = document.getElementById('ptube-giphy-modal');
+    const giphySearch = document.getElementById('ptube-giphy-search') as HTMLInputElement | null;
+    const giphyGrid = document.getElementById('ptube-giphy-grid');
+    const giphyClose = document.getElementById('ptube-giphy-close');
+
+    let activeToken: string | null = null;
+    let currentUserPauthId: string | null = null;
+    let selectedGifUrl: string | null = null;
+    let activeReplyParentId: string | null = null;
+    let replySelectedGifUrl: string | null = null;
+    let giphyTarget: 'main' | 'reply' = 'main';
+    let allComments: any[] = [];
+    let giphyTimer: any = null;
+
+    commentsSignInBtn?.addEventListener('click', () => signInWithPAuth());
+
+    function escapeHtml(str: string): string {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function fmtCompactTime(dateStr: string): string {
+      if (!dateStr) return '';
+      if (/^(now|\d+[mhdwy])$/.test(dateStr.trim())) {
+        return dateStr.trim();
+      }
+      try {
+        const d = new Date(dateStr);
+        if (isNaN(d.getTime())) return dateStr;
+        const diffSec = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
+        if (diffSec < 60) return 'now';
+        const diffMin = Math.floor(diffSec / 60);
+        if (diffMin < 60) return `${diffMin}m`;
+        const diffHr = Math.floor(diffMin / 60);
+        if (diffHr < 24) return `${diffHr}h`;
+        const diffDays = Math.floor(diffHr / 24);
+        if (diffDays < 7) return `${diffDays}d`;
+        const diffWeeks = Math.floor(diffDays / 7);
+        if (diffWeeks < 52) return `${diffWeeks}w`;
+        const diffYears = Math.floor(diffWeeks / 52);
+        return `${diffYears}y`;
+      } catch {
+        return '';
+      }
+    }
+
+    function setMainGif(url: string | null) {
+      selectedGifUrl = url;
+      if (url && commentGifImg && commentGifPreview) {
+        commentGifImg.src = url;
+        commentGifPreview.classList.remove('hidden');
+        commentGifPreview.classList.add('inline-block');
+      } else if (commentGifPreview) {
+        commentGifPreview.classList.add('hidden');
+        commentGifPreview.classList.remove('inline-block');
+        if (commentGifImg) commentGifImg.removeAttribute('src');
+      }
+    }
+
+    commentGifClear?.addEventListener('click', () => setMainGif(null));
+    commentGifBtn?.addEventListener('click', () => openGiphy('main'));
+
+    function openGiphy(target: 'main' | 'reply') {
+      giphyTarget = target;
+      giphyModal?.classList.remove('hidden');
+      if (giphySearch) {
+        giphySearch.value = '';
+        giphySearch.focus();
+      }
+      fetchGifs('');
+    }
+
+    function closeGiphy() {
+      giphyModal?.classList.add('hidden');
+    }
+
+    giphyClose?.addEventListener('click', closeGiphy);
+    giphyModal?.addEventListener('click', (e) => {
+      if (e.target === giphyModal) closeGiphy();
+    });
+
+    giphySearch?.addEventListener('input', () => {
+      clearTimeout(giphyTimer);
+      giphyTimer = setTimeout(() => fetchGifs(giphySearch.value.trim()), 300);
+    });
+
+    async function fetchGifs(query: string) {
+      if (!giphyGrid) return;
+      giphyGrid.innerHTML = '<div class="col-span-full text-center text-xs text-[#aaaaaa] py-8">Loading GIFs...</div>';
+      try {
+        const endpoint = query
+          ? `https://api.giphy.com/v1/gifs/search?api_key=${GIPHY_API_KEY}&q=${encodeURIComponent(query)}&limit=24&rating=g`
+          : `https://api.giphy.com/v1/gifs/trending?api_key=${GIPHY_API_KEY}&limit=24&rating=g`;
+        const res = await fetch(endpoint);
+        const data: any = await res.json();
+        const items: any[] = data?.data || [];
+        if (!items.length) {
+          giphyGrid.innerHTML = '<div class="col-span-full text-center text-xs text-[#aaaaaa] py-8">No GIFs found.</div>';
+          return;
+        }
+        giphyGrid.innerHTML = items
+          .map((g) => {
+            const thumb = g?.images?.fixed_width_small?.url || g?.images?.fixed_height?.url || '';
+            const full = g?.images?.fixed_height?.url || g?.images?.original?.url || thumb;
+            return `<button type="button" data-pick-gif="${escapeHtml(full)}" class="rounded-lg overflow-hidden bg-[#181818] hover:ring-2 hover:ring-blue-500 aspect-video w-full cursor-pointer">
+              <img src="${escapeHtml(thumb)}" alt="" class="w-full h-full object-cover" loading="lazy" />
+            </button>`;
+          })
+          .join('');
+        giphyGrid.querySelectorAll('[data-pick-gif]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const url = (btn as HTMLElement).getAttribute('data-pick-gif') || '';
+            if (giphyTarget === 'main') {
+              setMainGif(url);
+            } else {
+              replySelectedGifUrl = url;
+              const prevImg = document.getElementById('ptube-reply-gif-img') as HTMLImageElement | null;
+              const prevBox = document.getElementById('ptube-reply-gif-preview');
+              if (prevImg && prevBox) {
+                prevImg.src = url;
+                prevBox.classList.remove('hidden');
+                prevBox.classList.add('inline-block');
+              }
+            }
+            closeGiphy();
+          });
+        });
+      } catch {
+        giphyGrid.innerHTML = '<div class="col-span-full text-center text-xs text-red-400 py-8">Failed to load GIFs.</div>';
+      }
+    }
+
+    function renderCommentCard(c: any, isReply = false): string {
+      const u = c.user || c.User || {};
+      const name = u.name || u.username || 'User';
+      const avatar = u.avatar || u.image || `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=random`;
+      const isAuthor = Boolean(videoAuthorId && c.userId && c.userId === videoAuthorId);
+      const canDelete = Boolean(
+        currentUserPauthId &&
+          ((c.userId && c.userId === currentUserPauthId) ||
+            (videoAuthorId && videoAuthorId === currentUserPauthId))
+      );
+      const likes = Number(c.like ?? c.likes ?? 0) || 0;
+      const officialBadge = (u.isOfficial ?? u.official)
+        ? '<span title="Official" class="inline-flex items-center text-blue-400"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 9.2 4.2 5.6 4.4 4.4 7.8 2 10.6 3.2 14l-.8 3.6 3.2 1.8 1.6 3.3 3.6-.6 3.2 1.9 2.8-2.2 3.6-.2 1.2-3.4 2.4-2.8-1.2-3.4.8-3.6-3.2-1.8-1.6-3.3-3.6.6L12 2zm-1.1 13.7-3.4-3.4 1.4-1.4 2 2 4.6-4.6 1.4 1.4-6 6z"/></svg></span>'
+        : '';
+      const authorBadge = isAuthor
+        ? '<span class="text-[10px] bg-blue-600 text-white font-bold px-1.5 py-0.5 rounded">Author</span>'
+        : '';
+
+      const thumbIcon = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2h0a3.13 3.13 0 0 1 3 3.88Z"/></svg>';
+      const replyIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 10 20 15 15 20"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/></svg>';
+      const trashIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>';
+
+      const replies = isReply ? [] : allComments.filter((r) => r.commentId === c.id);
+      const replyComposerHtml =
+        !isReply && activeReplyParentId === c.id
+          ? `<div class="mt-3 pl-3 border-l-2 border-blue-500 space-y-2">
+              <div id="ptube-reply-gif-preview" class="${replySelectedGifUrl ? 'inline-block' : 'hidden'} relative rounded-lg overflow-hidden border border-[#3f3f3f]">
+                <img id="ptube-reply-gif-img" src="${escapeHtml(replySelectedGifUrl || '')}" alt="" class="max-h-24 object-contain" />
+              </div>
+              <textarea id="ptube-reply-input" rows="2" placeholder="Write a reply..." class="w-full bg-[#181818] border border-[#3f3f3f] rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-blue-500 resize-none"></textarea>
+              <div class="flex items-center justify-between">
+                <button type="button" id="ptube-reply-gif-btn" class="px-2.5 py-1 rounded-full bg-[#272727] hover:bg-[#3f3f3f] text-[11px] font-semibold text-gray-200 cursor-pointer">GIF</button>
+                <div class="flex items-center gap-2">
+                  <button type="button" id="ptube-reply-cancel-btn" class="px-3 py-1 rounded-full text-xs text-gray-300 hover:bg-[#272727] cursor-pointer">Cancel</button>
+                  <button type="button" id="ptube-reply-submit-btn" data-parent-id="${escapeHtml(c.id)}" class="px-3 py-1 rounded-full bg-blue-600 hover:bg-blue-700 text-xs font-semibold text-white cursor-pointer">Reply</button>
+                </div>
+              </div>
+            </div>`
+          : '';
+
+      return `<div class="flex gap-3 ${isReply ? 'mt-3' : ''}">
+        <img src="${escapeHtml(avatar)}" alt="" class="${isReply ? 'w-7 h-7' : 'w-9 h-9'} rounded-full object-cover shrink-0 bg-[#272727]" />
+        <div class="flex-1 min-w-0">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="text-xs font-semibold text-white">${escapeHtml(name)}</span>
+              ${authorBadge}
+              ${officialBadge}
+              <span class="text-[11px] text-[#aaaaaa]">• ${escapeHtml(fmtCompactTime(c.created_at))}</span>
+            </div>
+            ${
+              canDelete
+                ? `<button type="button" data-delete-comment="${escapeHtml(c.id)}" title="Delete comment" class="text-gray-400 hover:text-red-400 p-1 rounded hover:bg-[#272727] cursor-pointer inline-flex items-center justify-center">${trashIcon}</button>`
+                : ''
+            }
+          </div>
+          ${c.content ? `<p class="text-sm text-gray-100 mt-1 whitespace-pre-wrap break-words">${escapeHtml(c.content)}</p>` : ''}
+          ${c.image ? `<img src="${escapeHtml(c.image)}" alt="Attachment" class="mt-2 max-h-36 rounded-xl border border-[#383838] object-cover" />` : ''}
+          ${c.gif ? `<img src="${escapeHtml(c.gif)}" alt="GIF" class="mt-2 max-h-44 rounded-xl border border-[#383838] object-contain" />` : ''}
+          <div class="mt-2 flex items-center gap-4">
+            <button type="button" data-like-comment="${escapeHtml(c.id)}" class="text-xs text-[#aaaaaa] hover:text-blue-400 inline-flex items-center gap-1.5 cursor-pointer">
+              ${thumbIcon}
+              <span>${likes > 0 ? likes : 'Like'}</span>
+            </button>
+            ${
+              !isReply
+                ? `<button type="button" data-reply-toggle="${escapeHtml(c.id)}" class="text-xs text-[#aaaaaa] hover:text-white inline-flex items-center gap-1.5 cursor-pointer">${replyIcon}<span>Reply</span></button>`
+                : ''
+            }
+          </div>
+          ${replyComposerHtml}
+          ${replies.length ? `<div class="mt-2 pl-2 border-l border-[#383838]">${replies.map((r) => renderCommentCard(r, true)).join('')}</div>` : ''}
+        </div>
+      </div>`;
+    }
+
+    function renderComments() {
+      if (!commentsListEl) return;
+      const topLevel = allComments.filter((c) => !c.commentId);
+      if (commentsCountEl) commentsCountEl.textContent = String(allComments.length);
+
+      if (!topLevel.length) {
+        commentsListEl.innerHTML = '<div class="text-sm text-[#aaaaaa] py-4">No comments yet. Be the first to comment!</div>';
+        return;
+      }
+
+      commentsListEl.innerHTML = [...topLevel].reverse().map((c) => renderCommentCard(c, false)).join('');
+
+      commentsListEl.querySelectorAll('[data-like-comment]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const cid = (btn as HTMLElement).getAttribute('data-like-comment');
+          if (!cid || !activeToken) return;
+          try {
+            const res = await fetch('/api/comment', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${activeToken}`,
+              },
+              body: JSON.stringify({ action: 'like', commentId: cid }),
+            });
+            if (res.ok) {
+              const data: any = await res.json();
+              allComments = allComments.map((item) =>
+                item.id === cid ? { ...item, like: data.like } : item
+              );
+              renderComments();
+            }
+          } catch {}
+        });
+      });
+
+      commentsListEl.querySelectorAll('[data-delete-comment]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const cid = (btn as HTMLElement).getAttribute('data-delete-comment');
+          if (!cid || !activeToken) return;
+          try {
+            const res = await fetch(`/api/comment?id=${encodeURIComponent(cid)}`, {
+              method: 'DELETE',
+              headers: { Authorization: `Bearer ${activeToken}` },
+            });
+            if (res.ok) {
+              allComments = allComments.filter((item) => item.id !== cid && item.commentId !== cid);
+              renderComments();
+            }
+          } catch {}
+        });
+      });
+
+      commentsListEl.querySelectorAll('[data-reply-toggle]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const cid = (btn as HTMLElement).getAttribute('data-reply-toggle');
+          activeReplyParentId = activeReplyParentId === cid ? null : cid;
+          replySelectedGifUrl = null;
+          renderComments();
+        });
+      });
+
+      document.getElementById('ptube-reply-gif-btn')?.addEventListener('click', () => openGiphy('reply'));
+      document.getElementById('ptube-reply-cancel-btn')?.addEventListener('click', () => {
+        activeReplyParentId = null;
+        replySelectedGifUrl = null;
+        renderComments();
+      });
+      document.getElementById('ptube-reply-submit-btn')?.addEventListener('click', async (e) => {
+        const parentId = (e.currentTarget as HTMLElement).getAttribute('data-parent-id');
+        const replyInput = document.getElementById('ptube-reply-input') as HTMLTextAreaElement | null;
+        const text = replyInput?.value?.trim() || '';
+        if (!parentId || (!text && !replySelectedGifUrl) || !activeToken) return;
+        try {
+          const res = await fetch('/api/comment', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${activeToken}`,
+            },
+            body: JSON.stringify({
+              fileId: commentFileId,
+              content: text,
+              gif: replySelectedGifUrl,
+              commentId: parentId,
+            }),
+          });
+          if (res.ok) {
+            const data: any = await res.json();
+            if (data?.comment) allComments.push(data.comment);
+            activeReplyParentId = null;
+            replySelectedGifUrl = null;
+            renderComments();
+          }
+        } catch {}
+      });
+    }
+
+    commentSubmitBtn?.addEventListener('click', async () => {
+      const content = commentInput?.value?.trim() || '';
+      if ((!content && !selectedGifUrl) || !activeToken || !commentFileId) return;
+      commentSubmitBtn.disabled = true;
+      try {
+        const res = await fetch('/api/comment', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${activeToken}`,
+          },
+          body: JSON.stringify({
+            fileId: commentFileId,
+            content,
+            gif: selectedGifUrl,
+          }),
+        });
+        if (res.ok) {
+          const data: any = await res.json();
+          if (data?.comment) allComments.push(data.comment);
+          if (commentInput) commentInput.value = '';
+          setMainGif(null);
+          renderComments();
+        }
+      } catch {}
+      commentSubmitBtn.disabled = false;
+    });
+
+    async function initComments() {
+      if (!sb || !commentFileId) return;
+      const { data: { session } } = await sb.auth.getSession();
+      if (!session?.access_token) {
+        commentsGate?.classList.remove('hidden');
+        commentsBody?.classList.add('hidden');
+        return;
+      }
+
+      activeToken = session.access_token;
+      const meta: any = session.user?.user_metadata || {};
+      currentUserPauthId = meta.sub || meta.pauth_id || session.user?.id || null;
+      if (commentUserAvatar) {
+        const displayName = meta.name || meta.full_name || session.user?.email || 'U';
+        commentUserAvatar.src =
+          meta.avatar_url ||
+          meta.picture ||
+          `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=3ea6ff&color=fff`;
+      }
+
+      commentsGate?.classList.add('hidden');
+      commentsBody?.classList.remove('hidden');
+
+      try {
+        const res = await fetch(`/api/comments?id=${encodeURIComponent(commentFileId)}`, {
+          headers: { Authorization: `Bearer ${activeToken}` },
+        });
+        if (res.ok) {
+          const data: any = await res.json();
+          allComments = Array.isArray(data?.comments) ? data.comments : [];
+          renderComments();
+        } else if (commentsListEl) {
+          commentsListEl.innerHTML = '<div class="text-sm text-red-400">Unable to load comments.</div>';
+        }
+      } catch {
+        if (commentsListEl) {
+          commentsListEl.innerHTML = '<div class="text-sm text-red-400">Unable to load comments.</div>';
+        }
+      }
+    }
+
+    if (commentsSection) {
+      initComments();
+    }
+  </script>
+
+  <script define:vars={{ videoId: video?.id || '', saveKey: saveItemKey || '', videoTitle: video?.title || '', videoThumb: video?.thumbnail || '' }}>
+    const env = window.__PTUBE_ENV__ || {};
+    const playerWrap = document.getElementById('ptube-custom-player-wrap');
+    const embedFrame = document.getElementById('ptube-embed-frame');
+    const ghStage = document.getElementById('ptube-gh-stage');
+    const ghPlayBtn = document.getElementById('ptube-gh-play-btn');
+    const ghStatus = document.getElementById('ptube-gh-status');
+    const serverBadge = document.getElementById('ptube-server-badge');
+
+    // Server switcher (matching library FileMediaStage)
+    document.querySelectorAll('[data-server-key]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-server-key');
+        const url = btn.getAttribute('data-server-url') || '';
+        const cat = btn.getAttribute('data-server-cat') || 'direct';
+
+        document.querySelectorAll('[data-server-key]').forEach((b) => {
+          const active = b.getAttribute('data-server-key') === key;
+          b.className = `px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+            active ? 'bg-blue-600 text-white shadow-sm' : 'bg-[#272727] text-gray-200 hover:bg-[#383838]'
+          }`;
+        });
+
+        if (cat === 'embed') {
+          playerWrap?.classList.add('hidden');
+          ghStage?.classList.add('hidden');
+          if (embedFrame) {
+            embedFrame.src = url;
+            embedFrame.classList.remove('hidden');
+          }
+          if (serverBadge) serverBadge.textContent = 'Embed Ready';
+        } else if (cat === 'gh') {
+          playerWrap?.classList.add('hidden');
+          embedFrame?.classList.add('hidden');
+          if (ghStage) {
+            ghStage.setAttribute('data-gh-id', url);
+            ghStage.classList.remove('hidden');
+          }
+          if (serverBadge) serverBadge.textContent = 'Fast Stream';
+        } else {
+          embedFrame?.classList.add('hidden');
+          ghStage?.classList.add('hidden');
+          playerWrap?.classList.remove('hidden');
+          if (window.ptubePlayerLoad) {
+            window.ptubePlayerLoad(url, { poster: videoThumb, autoPlay: true });
+          }
+          if (serverBadge) serverBadge.textContent = 'Direct Play';
+        }
+      });
+    });
+
+    // GH stream resolution
+    ghPlayBtn?.addEventListener('click', async () => {
+      const ghId = ghStage?.getAttribute('data-gh-id') || '';
+      if (!ghId) return;
+      if (ghStatus) ghStatus.textContent = 'Resolving stream...';
+      try {
+        const activeAge = localStorage.getItem('ptube_user_age') || '13';
+        const res = await fetch(`${env.apiUrl || 'https://ptube-api.pixovia.workers.dev'}/api/generate-url`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-User-Age': activeAge },
+          body: JSON.stringify({ fileId: ghId, captchaToken: 'skip' }),
+        });
+        const data = await res.json();
+        const resolved = data?.downloadUrl || data?.url;
+        if (resolved) {
+          ghStage?.classList.add('hidden');
+          playerWrap?.classList.remove('hidden');
+          if (window.ptubePlayerLoad) {
+            window.ptubePlayerLoad(resolved, { poster: videoThumb, autoPlay: true });
+          }
+        } else if (ghStatus) {
+          ghStatus.textContent = 'Failed to load video.';
+        }
+      } catch {
+        if (ghStatus) ghStatus.textContent = 'Failed to load video.';
+      }
+    });
+
+    // Record watch history
+    if (videoId) {
+      try {
+        const raw = localStorage.getItem('ptube_watch_history');
+        const list = raw ? JSON.parse(raw) : [];
+        const next = [{ id: videoId, title: videoTitle, thumbnail: videoThumb, watchedAt: Date.now() }, ...list.filter((i) => i.id !== videoId)].slice(0, 50);
+        localStorage.setItem('ptube_watch_history', JSON.stringify(next));
+      } catch {}
+    }
+
+    // Subscribe button (stores channel userId in ptube_user_prefs.subscribedChannels)
+    const subBtn = document.getElementById('ptube-watch-sub-btn');
+    if (subBtn) {
+      const chId = subBtn.getAttribute('data-channel-id') || '';
+      const chName = subBtn.getAttribute('data-channel-name') || 'Unknown Channel';
+      const chAvatar = subBtn.getAttribute('data-channel-avatar') || '';
+      const targetId = chId || chName;
+      function syncSub() {
+        try {
+          const prefs = JSON.parse(localStorage.getItem('ptube_user_prefs') || '{}');
+          const subs = Array.isArray(prefs.subscribedChannels) ? prefs.subscribedChannels : [];
+          const isSub = subs.includes(targetId) || subs.includes(chName);
+          subBtn.textContent = isSub ? 'Subscribed' : 'Subscribe';
+          subBtn.className = `${isSub ? 'bg-[#272727] text-white hover:bg-[#3f3f3f]' : 'bg-white text-black hover:bg-gray-200'} font-bold px-4 py-2 rounded-full ml-auto md:ml-4 text-sm transition-colors shrink-0 cursor-pointer`;
+        } catch {}
+      }
+      syncSub();
+      subBtn.addEventListener('click', () => {
+        try {
+          const prefs = JSON.parse(localStorage.getItem('ptube_user_prefs') || '{}');
+          let subs = Array.isArray(prefs.subscribedChannels) ? prefs.subscribedChannels : [];
+          const meta = prefs.subscribedChannelMeta || {};
+          const wasSub = subs.includes(targetId) || subs.includes(chName);
+          if (wasSub) {
+            subs = subs.filter((s) => s !== targetId && s !== chName);
+          } else {
+            subs.push(targetId);
+            meta[targetId] = { name: chName, image: chAvatar };
+          }
+          prefs.subscribedChannels = Array.from(new Set(subs));
+          prefs.subscribedChannelMeta = meta;
+          localStorage.setItem('ptube_user_prefs', JSON.stringify(prefs));
+          window.dispatchEvent(new CustomEvent('ptube-subs-updated'));
+          syncSub();
+        } catch {}
+      });
+    }
+
+    // Share button
+    const shareBtn = document.getElementById('ptube-share-btn');
+    const shareLabel = document.getElementById('ptube-share-label');
+    shareBtn?.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(window.location.href);
+        if (shareLabel) {
+          shareLabel.textContent = 'Copied!';
+          setTimeout(() => { shareLabel.textContent = 'Share'; }, 2000);
+        }
+      } catch {}
+    });
+
+    // Description box click (mobile sheet + desktop inline toggle)
+    const descBox = document.getElementById('ptube-desc-box');
+    const descModal = document.getElementById('ptube-desc-modal');
+    const descText = document.getElementById('ptube-desc-text');
+    const descMoreLabel = document.getElementById('ptube-desc-more-label');
+    descBox?.addEventListener('click', (e) => {
+      const targetEl = e.target;
+      if (targetEl && typeof targetEl.closest === 'function' && targetEl.closest('a')) return;
+      if (window.innerWidth < 768 && descModal) {
+        descModal.classList.remove('hidden');
+      } else if (descText) {
+        const expanded = !descText.classList.contains('line-clamp-2');
+        descText.classList.toggle('line-clamp-2', expanded);
+        if (descMoreLabel) descMoreLabel.textContent = expanded ? '...more' : 'Show less';
+      }
+    });
+    document.getElementById('ptube-desc-close')?.addEventListener('click', () => descModal?.classList.add('hidden'));
+    document.getElementById('ptube-desc-backdrop')?.addEventListener('click', () => descModal?.classList.add('hidden'));
+
+    // Save to playlist modal
+    const saveModal = document.getElementById('ptube-save-modal');
+    const saveList = document.getElementById('ptube-save-list');
+    function renderPlaylists() {
+      if (!saveList) return;
+      try {
+        const prefs = JSON.parse(localStorage.getItem('ptube_user_prefs') || '{}');
+        const pls = Array.isArray(prefs.localPlaylists) ? prefs.localPlaylists : [{ id: 'watch_later', name: 'Watch later', items: [] }];
+        saveList.innerHTML = pls.map((pl) => {
+          const checked = Array.isArray(pl.items) && pl.items.includes(saveKey);
+          return `
+            <label class="flex items-center gap-3 cursor-pointer">
+              <input type="checkbox" data-pl-id="${pl.id}" ${checked ? 'checked' : ''} class="w-4 h-4 accent-blue-500" />
+              <span>${pl.name}</span>
+            </label>
+          `;
+        }).join('');
+        saveList.querySelectorAll('[data-pl-id]').forEach((cb) => {
+          cb.addEventListener('change', () => {
+            const plId = cb.getAttribute('data-pl-id');
+            const p = JSON.parse(localStorage.getItem('ptube_user_prefs') || '{}');
+            const arr = Array.isArray(p.localPlaylists) ? p.localPlaylists : [{ id: 'watch_later', name: 'Watch later', items: [] }];
+            const target = arr.find((x) => x.id === plId);
+            if (target) {
+              target.items = Array.isArray(target.items) ? target.items : [];
+              if (target.items.includes(saveKey)) target.items = target.items.filter((x) => x !== saveKey);
+              else target.items.push(saveKey);
+            }
+            p.localPlaylists = arr;
+            localStorage.setItem('ptube_user_prefs', JSON.stringify(p));
+          });
+        });
+      } catch {}
+    }
+    document.getElementById('ptube-save-btn')?.addEventListener('click', () => {
+      renderPlaylists();
+      saveModal?.classList.remove('hidden');
+    });
+    document.getElementById('ptube-save-close')?.addEventListener('click', () => saveModal?.classList.add('hidden'));
+    document.getElementById('ptube-new-pl-btn')?.addEventListener('click', () => {
+      const inp = document.getElementById('ptube-new-pl-input');
+      const name = inp?.value?.trim();
+      if (!name) return;
+      try {
+        const p = JSON.parse(localStorage.getItem('ptube_user_prefs') || '{}');
+        const arr = Array.isArray(p.localPlaylists) ? p.localPlaylists : [{ id: 'watch_later', name: 'Watch later', items: [] }];
+        arr.push({ id: `pl_${Date.now()}`, name, items: [saveKey] });
+        p.localPlaylists = arr;
+        localStorage.setItem('ptube_user_prefs', JSON.stringify(p));
+        if (inp) inp.value = '';
+        renderPlaylists();
+      } catch {}
+    });
+
+    // TV Season selector navigation
+    const tvSeasonSel = document.getElementById('ptube-tv-season-select');
+    tvSeasonSel?.addEventListener('change', () => {
+      const tId = tvSeasonSel.getAttribute('data-tv-id') || '';
+      const season = tvSeasonSel.value || '1';
+      if (tId) {
+        window.location.href = `/watch?tv=${encodeURIComponent(tId)}&s=${encodeURIComponent(season)}&e=1`;
+      }
+    });
+
+    // Learn Attachments modal
+    const attModal = document.getElementById('ptube-attachments-modal');
+    document.getElementById('ptube-attachments-btn')?.addEventListener('click', () => attModal?.classList.remove('hidden'));
+    document.getElementById('ptube-attachments-close')?.addEventListener('click', () => attModal?.classList.add('hidden'));
+    attModal?.addEventListener('click', (e) => {
+      if (e.target === attModal) attModal.classList.add('hidden');
+    });
+  </script>
+</PTubeLayout>

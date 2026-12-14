@@ -1,0 +1,179 @@
+---
+import '../styles/global.css';
+import Topbar from '../components/Topbar.astro';
+import Sidebar from '../components/Sidebar.astro';
+import MobileBottomNav from '../components/MobileBottomNav.astro';
+import { getAgeFromRequest, getPTubeEnv } from '../lib/ptubeServer';
+
+interface Props {
+  title?: string;
+  description?: string;
+  keywords?: string;
+  ogImage?: string;
+  canonicalPath?: string;
+  searchQuery?: string;
+  hideSidebar?: boolean;
+  hideMobileTopbar?: boolean;
+}
+
+const {
+  title = 'PTube - Watch Videos, Shorts & Live Streams',
+  description = 'Watch and share videos, shortz, and live streams on Pixovia PTube.',
+  keywords = 'PTube, Pixovia, Videos, Shortz, Live Streams, Video Sharing',
+  ogImage = '/favicon.svg',
+  canonicalPath = Astro.url.pathname,
+  searchQuery = '',
+  hideSidebar = false,
+  hideMobileTopbar = false,
+} = Astro.props;
+
+const env = getPTubeEnv(Astro.locals);
+const currentAge = getAgeFromRequest(Astro.request);
+const origin = Astro.url.origin.replace(/\/$/, '');
+const canonicalUrl = `${origin}${canonicalPath}`;
+const resolvedOgImage = ogImage.startsWith('http') ? ogImage : `${origin}${ogImage}`;
+const clientEnv = {
+  apiUrl: env.apiUrl,
+  supabaseUrl: env.supabaseUrl,
+  supabaseAnonKey: env.supabaseAnonKey,
+};
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta name="keywords" content={keywords} />
+    <link rel="canonical" href={canonicalUrl} />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+
+    <meta property="og:site_name" content="PTube" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonicalUrl} />
+    <meta property="og:image" content={resolvedOgImage} />
+
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={resolvedOgImage} />
+
+    <script is:inline define:vars={{ clientEnv }}>
+      window.__PTUBE_ENV__ = clientEnv;
+    </script>
+  </head>
+  <body class="min-h-screen bg-yt-bg flex flex-col text-yt-spec-text-primary">
+    <Topbar searchQuery={searchQuery} currentAge={currentAge} hideOnMobile={hideMobileTopbar} />
+    <div class="flex flex-1">
+      {!hideSidebar && <Sidebar currentPath={Astro.url.pathname} currentAge={currentAge} />}
+      <main class="flex-1 overflow-x-hidden pb-16 md:pb-0">
+        <slot />
+      </main>
+    </div>
+    <MobileBottomNav currentPath={Astro.url.pathname} />
+
+    <script>
+      import { getPTubeAuthClient, signInWithPAuth } from '../lib/supabaseClient';
+
+      // Sidebar toggle
+      const sidebarBtn = document.getElementById('ptube-sidebar-toggle');
+      const sidebar = document.getElementById('ptube-sidebar');
+      if (sidebarBtn && sidebar) {
+        sidebarBtn.addEventListener('click', () => {
+          sidebar.classList.toggle('md:flex');
+          sidebar.classList.toggle('md:hidden');
+        });
+      }
+
+      // Mobile search toggle
+      const mobileSearchBtn = document.getElementById('ptube-mobile-search-btn');
+      const mobileSearchBar = document.getElementById('ptube-mobile-search-bar');
+      const mobileSearchClose = document.getElementById('ptube-mobile-search-close');
+      mobileSearchBtn?.addEventListener('click', () => mobileSearchBar?.classList.remove('hidden'));
+      mobileSearchClose?.addEventListener('click', () => mobileSearchBar?.classList.add('hidden'));
+
+      // Account dropdown
+      const accountBtn = document.getElementById('ptube-account-btn');
+      const accountMenu = document.getElementById('ptube-account-menu');
+      const accountWrap = document.getElementById('ptube-account-wrap');
+      accountBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        accountMenu?.classList.toggle('hidden');
+      });
+      document.addEventListener('click', (e) => {
+        if (accountWrap && !accountWrap.contains(e.target as Node)) {
+          accountMenu?.classList.add('hidden');
+        }
+      });
+
+      // Ensure default age 13 is set if none chosen yet
+      if (!localStorage.getItem('ptube_user_age')) {
+        localStorage.setItem('ptube_user_age', '13');
+      }
+      if (!/(?:^|;\s*)ptube_user_age=/.test(document.cookie)) {
+        const storedAge = localStorage.getItem('ptube_user_age') || '13';
+        document.cookie = `ptube_user_age=${storedAge}; Path=/; Max-Age=31536000; SameSite=Lax`;
+      }
+
+      // Age selector (syncs both cookie for SSR and localStorage)
+      document.querySelectorAll('[data-age-btn]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const val = (btn as HTMLElement).getAttribute('data-age-btn') || '13';
+          localStorage.setItem('ptube_user_age', val);
+          document.cookie = `ptube_user_age=${val}; Path=/; Max-Age=31536000; SameSite=Lax`;
+          window.location.reload();
+        });
+      });
+
+      // PAuth Supabase Auth in Topbar
+      const sb = getPTubeAuthClient();
+      const userInfoEl = document.getElementById('ptube-user-info');
+      const authBtn = document.getElementById('ptube-auth-action');
+      const avatarBox = document.getElementById('ptube-avatar-box');
+      const bottomAvatarBox = document.getElementById('ptube-bottom-avatar-box');
+
+      function applyUserUI(user: any) {
+        if (user) {
+          const name = user.user_metadata?.full_name || user.user_metadata?.name || user.email || 'Signed In';
+          const avatar = user.user_metadata?.avatar_url || user.user_metadata?.picture;
+          if (userInfoEl) userInfoEl.textContent = name;
+          if (avatar && avatarBox) {
+            avatarBox.innerHTML = `<img src="${avatar}" alt="${name}" class="w-8 h-8 rounded-full object-cover" />`;
+            avatarBox.className = '';
+          }
+          if (avatar && bottomAvatarBox) {
+            bottomAvatarBox.innerHTML = `<img src="${avatar}" alt="You" class="w-6 h-6 rounded-full object-cover" />`;
+            bottomAvatarBox.className = '';
+          }
+          if (authBtn) {
+            authBtn.textContent = 'Sign out';
+            authBtn.onclick = async () => {
+              await sb?.auth.signOut();
+              window.location.reload();
+            };
+          }
+        } else {
+          if (userInfoEl) userInfoEl.textContent = 'Guest Mode';
+          if (authBtn) {
+            authBtn.textContent = 'Sign in with PAuth';
+            authBtn.onclick = () => {
+              signInWithPAuth();
+            };
+          }
+        }
+      }
+
+      if (sb) {
+        sb.auth.getSession().then(({ data: { session } }) => {
+          applyUserUI(session?.user ?? null);
+        });
+        sb.auth.onAuthStateChange((_event, session) => {
+          applyUserUI(session?.user ?? null);
+        });
+      }
+    </script>
+  </body>
+</html>

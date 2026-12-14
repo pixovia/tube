@@ -1,0 +1,948 @@
+---
+import './player.css';
+
+interface Props {
+  src?: string;
+  poster?: string;
+  autoPlay?: boolean;
+}
+
+const { src = '', poster = '', autoPlay = false } = Astro.props;
+---
+<div
+  id="cx-player-root"
+  class="cx-player-container"
+  data-initial-src={src}
+  data-initial-poster={poster}
+  data-autoplay={autoPlay ? 'true' : 'false'}
+>
+  <video
+    id="cx-video-el"
+    class="cx-player-video"
+    playsinline
+    poster={poster || undefined}
+  ></video>
+
+  <audio id="cx-audio-el" style="display: none;"></audio>
+
+  <!-- Buffering Spinner -->
+  <div id="cx-buffering" class="cx-buffering-spinner" style="display: none;"></div>
+
+  <!-- Double-Tap Seek Ripples -->
+  <div id="cx-ripple-left" class="cx-side-seek-ripple cx-seek-left" style="display: none;">
+    <div class="cx-seek-arrows">◀◀◀</div>
+    <span class="cx-seek-text">5 seconds</span>
+  </div>
+  <div id="cx-ripple-right" class="cx-side-seek-ripple cx-seek-right" style="display: none;">
+    <div class="cx-seek-arrows">▶▶▶</div>
+    <span class="cx-seek-text">5 seconds</span>
+  </div>
+
+  <!-- Hold 2x Pill -->
+  <div id="cx-hold-2x" class="cx-speed-indicator" style="display: none;">
+    <span>⚡ 2X &gt;&gt;</span>
+  </div>
+
+  <!-- Volume OSD Pill -->
+  <div id="cx-vol-osd" class="cx-speed-indicator" style="display: none;">
+    <span id="cx-vol-osd-text">🔊 100%</span>
+  </div>
+
+  <!-- Center Play/Pause Ripple -->
+  <div id="cx-center-action" class="cx-center-action-ripple" style="display: none;"></div>
+
+  <!-- Controls Overlay -->
+  <div id="cx-controls" class="cx-controls-overlay">
+    <!-- Scrubber -->
+    <div id="cx-scrubber" class="cx-scrubber-wrap">
+      <div class="cx-scrubber-track">
+        <div id="cx-buffered" class="cx-scrubber-buffered" style="width: 0%"></div>
+        <div id="cx-played" class="cx-scrubber-played" style="width: 0%"></div>
+        <div id="cx-handle" class="cx-scrubber-handle" style="left: 0%"></div>
+      </div>
+      <div id="cx-hover-time" class="cx-scrubber-tooltip" style="display: none;">0:00</div>
+    </div>
+
+    <!-- Bottom Controls Bar -->
+    <div class="cx-bottom-bar">
+      <div class="cx-bottom-left">
+        <button id="cx-play-btn" type="button" class="cx-btn" title="Play/Pause (k)" aria-label="Play/Pause">
+          <svg id="cx-icon-play" width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3" /></svg>
+          <svg id="cx-icon-pause" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" style="display: none;"><rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" /></svg>
+        </button>
+
+        <div class="cx-volume-group">
+          <button id="cx-mute-btn" type="button" class="cx-btn" title="Mute (m)" aria-label="Mute">
+            <svg id="cx-icon-vol" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none" /><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07" /></svg>
+            <svg id="cx-icon-muted" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="display: none;"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none" /><line x1="23" y1="9" x2="17" y2="15" /><line x1="17" y1="9" x2="23" y2="15" /></svg>
+          </button>
+          <div class="cx-volume-slider-wrap">
+            <input id="cx-vol-slider" type="range" min="0" max="1" step="0.05" value="1" class="cx-volume-slider" />
+          </div>
+        </div>
+
+        <div id="cx-time-display" class="cx-time-display">
+          <span id="cx-time-cur">0:00</span>
+          <span style="opacity: 0.6; margin: 0 4px">/</span>
+          <span id="cx-time-dur" style="opacity: 0.75">0:00</span>
+        </div>
+      </div>
+
+      <div class="cx-bottom-right">
+        <button id="cx-cc-btn" type="button" class="cx-btn" title="Subtitles/CC (c)" aria-label="Subtitles">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="3" /><path d="M10 9.5a2 2 0 0 0-2 2v1a2 2 0 0 0 2 2" /><path d="M16 9.5a2 2 0 0 0-2 2v1a2 2 0 0 0 2 2" /></svg>
+        </button>
+
+        <div style="position: relative;">
+          <button id="cx-settings-btn" type="button" class="cx-btn cx-settings-btn" title="Settings" aria-label="Settings">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
+          </button>
+        </div>
+
+        <button id="cx-pip-btn" type="button" class="cx-btn" title="Miniplayer" aria-label="PiP">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2" /><rect x="12" y="9" width="8" height="6" rx="1" fill="currentColor" /></svg>
+        </button>
+
+        <button id="cx-fs-btn" type="button" class="cx-btn" title="Full Screen (f)" aria-label="Fullscreen">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" /></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- SETTINGS MENU POPUP (matching plearn CustomVideoPlayer) -->
+    <div id="cx-settings-menu" class="cx-settings-panel" style="display: none;">
+      <!-- MAIN VIEW -->
+      <div id="cx-view-main" class="cx-menu-list">
+        <div class="cx-menu-item">
+          <div class="cx-menu-item-left">
+            <span class="cx-menu-item-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5" /><line x1="12" y1="1" x2="12" y2="3" /><line x1="12" y1="21" x2="12" y2="23" /><line x1="4.22" y1="4.22" x2="5.64" y2="5.64" /><line x1="18.36" y1="18.36" x2="19.78" y2="19.78" /><line x1="1" y1="12" x2="3" y2="12" /><line x1="21" y1="12" x2="23" y2="12" /></svg>
+            </span>
+            <span class="cx-menu-item-label">Ambient mode</span>
+          </div>
+          <label class="cx-switch">
+            <input id="cx-ambient-toggle" type="checkbox" />
+            <span class="cx-switch-slider"></span>
+          </label>
+        </div>
+
+        <div id="cx-row-subtitles" class="cx-menu-item">
+          <div class="cx-menu-item-left">
+            <span class="cx-menu-item-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="3" /><path d="M10 9.5a2 2 0 0 0-2 2v1a2 2 0 0 0 2 2" /><path d="M16 9.5a2 2 0 0 0-2 2v1a2 2 0 0 0 2 2" /></svg>
+            </span>
+            <span class="cx-menu-item-label">Subtitles/CC</span>
+          </div>
+          <div class="cx-menu-item-value">
+            <span id="cx-sub-val">Off</span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6" /></svg>
+          </div>
+        </div>
+
+        <div id="cx-row-sleeptimer" class="cx-menu-item">
+          <div class="cx-menu-item-left">
+            <span class="cx-menu-item-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9" /><polyline points="12 7 12 12 15 15" /></svg>
+            </span>
+            <span class="cx-menu-item-label">Sleep timer</span>
+          </div>
+          <div class="cx-menu-item-value">
+            <span id="cx-sleep-val">Off</span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6" /></svg>
+          </div>
+        </div>
+
+        <div id="cx-row-speed" class="cx-menu-item">
+          <div class="cx-menu-item-left">
+            <span class="cx-menu-item-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" /></svg>
+            </span>
+            <span class="cx-menu-item-label">Playback speed</span>
+          </div>
+          <div class="cx-menu-item-value">
+            <span id="cx-speed-val">Normal</span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6" /></svg>
+          </div>
+        </div>
+
+        <div id="cx-row-quality" class="cx-menu-item" style="display: none;">
+          <div class="cx-menu-item-left">
+            <span class="cx-menu-item-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="21" x2="4" y2="14" /><line x1="4" y1="10" x2="4" y2="3" /><line x1="12" y1="21" x2="12" y2="12" /><line x1="12" y1="8" x2="12" y2="3" /><line x1="20" y1="21" x2="20" y2="16" /><line x1="20" y1="12" x2="20" y2="3" /></svg>
+            </span>
+            <span class="cx-menu-item-label">Quality</span>
+          </div>
+          <div class="cx-menu-item-value">
+            <span id="cx-quality-val">Auto</span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6" /></svg>
+          </div>
+        </div>
+      </div>
+
+      <!-- SPEED SUBMENU (matching plearn CustomVideoPlayer) -->
+      <div id="cx-view-speed" style="display: none;">
+        <div class="cx-menu-header" data-back-main>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6" /></svg>
+          <span>Playback speed</span>
+        </div>
+        <div class="cx-speed-panel">
+          <div id="cx-speed-display" class="cx-speed-display-value">1.00x</div>
+          <div class="cx-speed-stepper-row">
+            <button id="cx-speed-minus" type="button" class="cx-stepper-btn">-</button>
+            <input id="cx-speed-slider" type="range" min="0.25" max="4" step="0.05" value="1" class="cx-speed-slider" />
+            <button id="cx-speed-plus" type="button" class="cx-stepper-btn">+</button>
+          </div>
+          <div id="cx-speed-presets" class="cx-speed-presets-grid">
+            {[0.5, 1, 1.25, 1.5, 2, 3].map((p) => (
+              <button type="button" data-speed-preset={p} class={`cx-speed-preset-btn ${p === 1 ? 'cx-active' : ''}`}>
+                {p}x
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <!-- QUALITY SUBMENU -->
+      <div id="cx-view-quality" style="display: none;">
+        <div class="cx-menu-header" data-back-main>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6" /></svg>
+          <span>Quality</span>
+        </div>
+        <div id="cx-quality-list" class="cx-menu-list"></div>
+      </div>
+
+      <!-- SUBTITLES SUBMENU -->
+      <div id="cx-view-subtitles" style="display: none;">
+        <div class="cx-menu-header" data-back-main>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6" /></svg>
+          <span>Subtitles/CC</span>
+        </div>
+        <div id="cx-subtitles-list" class="cx-menu-list"></div>
+      </div>
+
+      <!-- SLEEP TIMER SUBMENU -->
+      <div id="cx-view-sleeptimer" style="display: none;">
+        <div class="cx-menu-header" data-back-main>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6" /></svg>
+          <span>Sleep timer</span>
+        </div>
+        <div id="cx-sleeptimer-list" class="cx-menu-list"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  import Hls from 'hls.js';
+
+  function fmtTime(sec: number): string {
+    if (isNaN(sec) || sec < 0) return '0:00';
+    const s = Math.floor(sec);
+    const hrs = Math.floor(s / 3600);
+    const mins = Math.floor((s % 3600) / 60);
+    const secs = s % 60;
+    if (hrs > 0) return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    return `${mins}:${String(secs).padStart(2, '0')}`;
+  }
+
+  function parsePlpAttributes(attrString: string): Record<string, string> {
+    const attrs: Record<string, string> = {};
+    const regex = /([A-Z0-9_-]+)=("([^"]*)"|([^,\s]+))/gi;
+    let m: RegExpExecArray | null;
+    while ((m = regex.exec(attrString)) !== null) {
+      attrs[m[1].toUpperCase()] = m[3] !== undefined ? m[3] : m[4] || '';
+    }
+    return attrs;
+  }
+
+  function resolvePlpUri(uri: string, baseUrl: string): string {
+    try {
+      return new URL(uri.trim(), baseUrl).toString();
+    } catch {
+      return uri.trim();
+    }
+  }
+
+  function parsePlpManifest(content: string, baseUrl: string) {
+    const normalized = (content || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim();
+    if (!normalized.startsWith('#EXTPLP')) return null;
+
+    let audioOnly = false;
+    const audioTracks: any[] = [];
+    const subtitleTracks: any[] = [];
+    const streams: any[] = [];
+    let pendingAttrs: Record<string, string> | null = null;
+
+    for (const rawLine of normalized.split('\n')) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      if (line === '#MODE:AUDIO-ONLY') audioOnly = true;
+      else if (line.startsWith('#PLP-MEDIA:')) {
+        const attrs = parsePlpAttributes(line.slice('#PLP-MEDIA:'.length));
+        const type = (attrs.TYPE || '').toUpperCase();
+        const uri = resolvePlpUri(attrs.URI || '', baseUrl);
+        if (!uri) continue;
+        const item = { type, group: attrs.GROUP || '', lang: attrs.LANG || 'en', label: attrs.NAME || attrs.LANG || 'Track', src: uri };
+        if (type === 'AUDIO') audioTracks.push(item);
+        else if (type === 'SUBTITLES') subtitleTracks.push(item);
+      } else if (line.startsWith('#PLP-STREAM:')) {
+        pendingAttrs = parsePlpAttributes(line.slice('#PLP-STREAM:'.length));
+      } else if (line.startsWith('#')) {
+        continue;
+      } else {
+        const url = resolvePlpUri(line, baseUrl);
+        if (!url) continue;
+        const attrs = pendingAttrs || {};
+        pendingAttrs = null;
+        const bandwidth = parseInt(attrs.BANDWIDTH || '0', 10) || 0;
+        const res = attrs.RESOLUTION || '';
+        const height = res.includes('x') ? parseInt(res.split('x')[1], 10) || 0 : 0;
+        const name = height ? `${height}p` : bandwidth > 0 ? `${Math.round(bandwidth / 1000)} kbps` : audioOnly ? 'Audio' : 'Auto';
+        streams.push({ height, name, bitrate: bandwidth, url, audioGroup: attrs.AUDIO || '' });
+      }
+    }
+
+    if (streams.length === 0) return null;
+    streams.sort((a, b) => b.bitrate - a.bitrate);
+    return { audioTracks, subtitleTracks, streams };
+  }
+
+  const root = document.getElementById('cx-player-root');
+  const video = document.getElementById('cx-video-el') as HTMLVideoElement | null;
+  const audio = document.getElementById('cx-audio-el') as HTMLAudioElement | null;
+  const controls = document.getElementById('cx-controls');
+  const bufferingEl = document.getElementById('cx-buffering');
+  const playBtn = document.getElementById('cx-play-btn');
+  const iconPlay = document.getElementById('cx-icon-play');
+  const iconPause = document.getElementById('cx-icon-pause');
+  const muteBtn = document.getElementById('cx-mute-btn');
+  const iconVol = document.getElementById('cx-icon-vol');
+  const iconMuted = document.getElementById('cx-icon-muted');
+  const volSlider = document.getElementById('cx-vol-slider') as HTMLInputElement | null;
+  const timeCur = document.getElementById('cx-time-cur');
+  const timeDur = document.getElementById('cx-time-dur');
+  const scrubber = document.getElementById('cx-scrubber');
+  const playedBar = document.getElementById('cx-played');
+  const handleEl = document.getElementById('cx-handle');
+  const bufferedBar = document.getElementById('cx-buffered');
+  const hoverTime = document.getElementById('cx-hover-time');
+  const ccBtn = document.getElementById('cx-cc-btn');
+  const settingsBtn = document.getElementById('cx-settings-btn');
+  const settingsMenu = document.getElementById('cx-settings-menu');
+  const pipBtn = document.getElementById('cx-pip-btn');
+  const fsBtn = document.getElementById('cx-fs-btn');
+  const hold2xEl = document.getElementById('cx-hold-2x');
+  const volOsdEl = document.getElementById('cx-vol-osd');
+  const volOsdText = document.getElementById('cx-vol-osd-text');
+  const centerActionEl = document.getElementById('cx-center-action');
+  const rippleLeft = document.getElementById('cx-ripple-left');
+  const rippleRight = document.getElementById('cx-ripple-right');
+
+  let centerTimer: any = null;
+  let volOsdTimer: any = null;
+  let seekTimer: any = null;
+
+  function showCenterAction(isPlayAction: boolean) {
+    if (!centerActionEl) return;
+    clearTimeout(centerTimer);
+    centerActionEl.innerHTML = isPlayAction
+      ? '<svg width="32" height="32" viewBox="0 0 24 24" fill="white"><polygon points="5 3 19 12 5 21 5 3" /></svg>'
+      : '<svg width="32" height="32" viewBox="0 0 24 24" fill="white"><rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" /></svg>';
+    centerActionEl.style.display = 'none';
+    void centerActionEl.offsetWidth;
+    centerActionEl.style.display = 'flex';
+    centerTimer = setTimeout(() => {
+      centerActionEl.style.display = 'none';
+    }, 500);
+  }
+
+  function showVolumeOsd() {
+    if (!volOsdEl || !volOsdText || !video) return;
+    clearTimeout(volOsdTimer);
+    const pct = Math.round(video.volume * 100);
+    volOsdText.textContent = video.muted || pct === 0 ? '🔇 Muted' : `🔊 ${pct}%`;
+    volOsdEl.style.display = 'flex';
+    volOsdTimer = setTimeout(() => {
+      volOsdEl.style.display = 'none';
+    }, 900);
+  }
+
+  function showSeekRipple(side: 'left' | 'right', seconds: number) {
+    const el = side === 'left' ? rippleLeft : rippleRight;
+    if (!el) return;
+    clearTimeout(seekTimer);
+    if (rippleLeft) rippleLeft.style.display = 'none';
+    if (rippleRight) rippleRight.style.display = 'none';
+    const textEl = el.querySelector('.cx-seek-text');
+    if (textEl) textEl.textContent = `${seconds} seconds`;
+    void el.offsetWidth;
+    el.style.display = 'flex';
+    seekTimer = setTimeout(() => {
+      el.style.display = 'none';
+    }, 550);
+  }
+
+  const views: Record<string, HTMLElement | null> = {
+    main: document.getElementById('cx-view-main'),
+    speed: document.getElementById('cx-view-speed'),
+    quality: document.getElementById('cx-view-quality'),
+    subtitles: document.getElementById('cx-view-subtitles'),
+    sleeptimer: document.getElementById('cx-view-sleeptimer'),
+  };
+
+  let activeSettingsView: string | null = null;
+  function setSettingsView(view: string | null) {
+    activeSettingsView = view;
+    if (!settingsMenu) return;
+    if (!view) {
+      settingsMenu.style.display = 'none';
+      return;
+    }
+    settingsMenu.style.display = 'block';
+    Object.entries(views).forEach(([k, el]) => {
+      if (el) el.style.display = k === view ? 'block' : 'none';
+    });
+  }
+
+  let hls: Hls | null = null;
+  let hideTimer: any = null;
+  let currentRate = 1;
+  let sleepTimerId: any = null;
+  let sleepSetting: any = null;
+  let didHold2x = false;
+
+  function applySpeed(val: number) {
+    const clamped = Math.min(4.0, Math.max(0.25, Math.round(val * 100) / 100));
+    currentRate = clamped;
+    if (video) video.playbackRate = clamped;
+    if (audio) audio.playbackRate = clamped;
+    renderSpeedMenu();
+  }
+
+  function renderSpeedMenu() {
+    const valEl = document.getElementById('cx-speed-val');
+    const dispEl = document.getElementById('cx-speed-display');
+    const sliderEl = document.getElementById('cx-speed-slider') as HTMLInputElement | null;
+    if (valEl) valEl.textContent = currentRate === 1 ? 'Normal' : `${currentRate}x`;
+    if (dispEl) dispEl.textContent = `${currentRate.toFixed(2)}x`;
+    if (sliderEl) sliderEl.value = String(currentRate);
+    document.querySelectorAll('[data-speed-preset]').forEach((btn) => {
+      const p = parseFloat((btn as HTMLElement).getAttribute('data-speed-preset') || '1');
+      btn.classList.toggle('cx-active', Math.abs(currentRate - p) < 0.01);
+    });
+  }
+
+  document.getElementById('cx-speed-minus')?.addEventListener('click', () => applySpeed(currentRate - 0.25));
+  document.getElementById('cx-speed-plus')?.addEventListener('click', () => applySpeed(currentRate + 0.25));
+  document.getElementById('cx-speed-slider')?.addEventListener('input', (e) => {
+    applySpeed(parseFloat((e.target as HTMLInputElement).value));
+  });
+  document.querySelectorAll('[data-speed-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applySpeed(parseFloat((btn as HTMLElement).getAttribute('data-speed-preset') || '1'));
+    });
+  });
+
+  const SLEEP_OPTIONS = [
+    { val: null, label: 'Off' },
+    { val: 10, label: '10 minutes' },
+    { val: 15, label: '15 minutes' },
+    { val: 30, label: '30 minutes' },
+    { val: 45, label: '45 minutes' },
+    { val: 60, label: '60 minutes' },
+    { val: 'end', label: 'End of video' },
+  ];
+
+  function renderSleepMenu() {
+    const list = document.getElementById('cx-sleeptimer-list');
+    const valEl = document.getElementById('cx-sleep-val');
+    if (valEl) valEl.textContent = sleepSetting ? (sleepSetting === 'end' ? 'End' : `${sleepSetting}m`) : 'Off';
+    if (!list) return;
+    list.innerHTML = SLEEP_OPTIONS.map((opt) => `
+      <div class="cx-choice-row" data-sleep-opt="${opt.val === null ? '' : opt.val}">
+        <span class="cx-choice-check">${String(sleepSetting ?? '') === String(opt.val ?? '') ? '✓' : ''}</span>
+        <span class="cx-choice-text">${opt.label}</span>
+      </div>
+    `).join('');
+    list.querySelectorAll('[data-sleep-opt]').forEach((row) => {
+      row.addEventListener('click', () => {
+        const raw = (row as HTMLElement).getAttribute('data-sleep-opt');
+        clearTimeout(sleepTimerId);
+        sleepSetting = !raw ? null : raw === 'end' ? 'end' : parseInt(raw, 10);
+        if (typeof sleepSetting === 'number') {
+          sleepTimerId = setTimeout(() => {
+            video?.pause();
+            sleepSetting = null;
+            renderSleepMenu();
+          }, sleepSetting * 60 * 1000);
+        }
+        renderSleepMenu();
+        setSettingsView(null);
+      });
+    });
+  }
+
+  function showControlsTemp() {
+    controls?.classList.remove('cx-controls-hidden');
+    clearTimeout(hideTimer);
+    if (video && !video.paused) {
+      hideTimer = setTimeout(() => {
+        if (!activeSettingsView) {
+          controls?.classList.add('cx-controls-hidden');
+        }
+      }, 2800);
+    }
+  }
+
+  function syncPlayIcons() {
+    if (!video) return;
+    const paused = video.paused;
+    if (iconPlay) iconPlay.style.display = paused ? 'block' : 'none';
+    if (iconPause) iconPause.style.display = paused ? 'none' : 'block';
+    showControlsTemp();
+  }
+
+  function togglePlay() {
+    if (!video) return;
+    if (video.paused) {
+      video.play().catch(() => {});
+      showCenterAction(true);
+    } else {
+      video.pause();
+      showCenterAction(false);
+    }
+  }
+
+  function toggleMute() {
+    if (!video) return;
+    video.muted = !video.muted;
+    if (audio) audio.muted = video.muted;
+    if (iconVol) iconVol.style.display = video.muted ? 'none' : 'block';
+    if (iconMuted) iconMuted.style.display = video.muted ? 'block' : 'none';
+    showVolumeOsd();
+  }
+
+  function attachStream(streamUrl: string, autoPlay = false) {
+    if (!video || !streamUrl) return;
+    if (hls) {
+      hls.destroy();
+      hls = null;
+    }
+
+    const rowQuality = document.getElementById('cx-row-quality');
+    const qList = document.getElementById('cx-quality-list');
+    const qVal = document.getElementById('cx-quality-val');
+
+    const isHls = streamUrl.includes('.m3u8') || streamUrl.includes('mpegURL');
+    if (isHls && Hls.isSupported()) {
+      hls = new Hls({ autoStartLoad: true, startLevel: -1 });
+      hls.loadSource(streamUrl);
+      hls.attachMedia(video);
+      hls.on(Hls.Events.MANIFEST_PARSED, (_e, data) => {
+        if (data.levels?.length > 1 && rowQuality && qList) {
+          rowQuality.style.display = 'flex';
+          qList.innerHTML = `<div class="cx-choice-row" data-hls-lvl="-1"><span class="cx-choice-check">✓</span><span class="cx-choice-text">Auto</span></div>` +
+            data.levels.map((l, idx) => `<div class="cx-choice-row" data-hls-lvl="${idx}"><span class="cx-choice-check"></span><span class="cx-choice-text">${l.height}p</span></div>`).join('');
+          qList.querySelectorAll('[data-hls-lvl]').forEach((row) => {
+            row.addEventListener('click', () => {
+              const lvl = parseInt((row as HTMLElement).getAttribute('data-hls-lvl') || '-1', 10);
+              if (hls) hls.currentLevel = lvl;
+              if (qVal) qVal.textContent = lvl === -1 ? 'Auto' : `${data.levels[lvl]?.height}p`;
+              qList.querySelectorAll('.cx-choice-check').forEach((c, i) => {
+                c.textContent = (i === 0 && lvl === -1) || i - 1 === lvl ? '✓' : '';
+              });
+              setSettingsView(null);
+            });
+          });
+        }
+        if (autoPlay) video.play().catch(() => {});
+      });
+    } else {
+      video.src = streamUrl;
+      if (autoPlay) video.play().catch(() => {});
+    }
+  }
+
+  async function loadMediaSource(rawUrl: string, { poster = '', autoPlay = false } = {}) {
+    if (!video) return;
+    if (poster) video.poster = poster;
+    const rowQuality = document.getElementById('cx-row-quality');
+    const qList = document.getElementById('cx-quality-list');
+    const qVal = document.getElementById('cx-quality-val');
+    const subList = document.getElementById('cx-subtitles-list');
+    const subVal = document.getElementById('cx-sub-val');
+    if (rowQuality) rowQuality.style.display = 'none';
+    if (audio) {
+      audio.pause();
+      audio.removeAttribute('src');
+    }
+    video.querySelectorAll('track').forEach((t) => t.remove());
+    if (subList) {
+      subList.innerHTML = `<div class="cx-choice-row" data-sub-idx="-1"><span class="cx-choice-check">✓</span><span class="cx-choice-text">Off</span></div>`;
+    }
+    if (subVal) subVal.textContent = 'Off';
+
+    if (/\.plp($|[?#])/i.test(rawUrl)) {
+      try {
+        const res = await fetch(rawUrl);
+        if (res.ok) {
+          const text = await res.text();
+          const parsed = parsePlpManifest(text, rawUrl);
+          if (parsed && parsed.streams.length > 0) {
+            if (parsed.streams.length > 1 && rowQuality && qList) {
+              rowQuality.style.display = 'flex';
+              if (qVal) qVal.textContent = parsed.streams[0].name;
+              qList.innerHTML = parsed.streams
+                .map((s, idx) => `<div class="cx-choice-row" data-plp-idx="${idx}"><span class="cx-choice-check">${idx === 0 ? '✓' : ''}</span><span class="cx-choice-text">${s.name}</span></div>`)
+                .join('');
+              qList.querySelectorAll('[data-plp-idx]').forEach((row) => {
+                row.addEventListener('click', () => {
+                  const idx = parseInt((row as HTMLElement).getAttribute('data-plp-idx') || '0', 10);
+                  const chosen = parsed.streams[idx];
+                  if (chosen) {
+                    const cur = video.currentTime;
+                    const wasPlaying = !video.paused;
+                    attachStream(chosen.url, false);
+                    video.addEventListener('loadedmetadata', () => {
+                      video.currentTime = cur;
+                      if (wasPlaying) video.play().catch(() => {});
+                    }, { once: true });
+                    if (qVal) qVal.textContent = chosen.name;
+                    qList.querySelectorAll('.cx-choice-check').forEach((c, i) => {
+                      c.textContent = i === idx ? '✓' : '';
+                    });
+                  }
+                  setSettingsView(null);
+                });
+              });
+            }
+
+            if (parsed.audioTracks.length > 0 && audio) {
+              const first = parsed.streams[0];
+              const matchAudio = first.audioGroup
+                ? parsed.audioTracks.find((a) => a.group === first.audioGroup)
+                : parsed.audioTracks[0];
+              if (matchAudio) audio.src = matchAudio.src;
+            }
+
+            if (parsed.subtitleTracks.length > 0 && subList) {
+              video.crossOrigin = 'anonymous';
+              parsed.subtitleTracks.forEach((tr) => {
+                const track = document.createElement('track');
+                track.kind = 'subtitles';
+                track.src = tr.src;
+                track.srclang = tr.lang;
+                track.label = tr.label;
+                video.appendChild(track);
+              });
+              subList.innerHTML =
+                `<div class="cx-choice-row" data-sub-idx="-1"><span class="cx-choice-check">✓</span><span class="cx-choice-text">Off</span></div>` +
+                parsed.subtitleTracks
+                  .map((tr, idx) => `<div class="cx-choice-row" data-sub-idx="${idx}"><span class="cx-choice-check"></span><span class="cx-choice-text">${tr.label}</span></div>`)
+                  .join('');
+              subList.querySelectorAll('[data-sub-idx]').forEach((row) => {
+                row.addEventListener('click', () => {
+                  const sIdx = parseInt((row as HTMLElement).getAttribute('data-sub-idx') || '-1', 10);
+                  for (let i = 0; i < video.textTracks.length; i++) {
+                    video.textTracks[i].mode = i === sIdx ? 'showing' : 'hidden';
+                  }
+                  if (subVal) subVal.textContent = sIdx === -1 ? 'Off' : 'On';
+                  subList.querySelectorAll('.cx-choice-check').forEach((c, i) => {
+                    c.textContent = (i === 0 && sIdx === -1) || i - 1 === sIdx ? '✓' : '';
+                  });
+                  setSettingsView(null);
+                });
+              });
+            }
+
+            attachStream(parsed.streams[0].url, autoPlay);
+            return;
+          }
+        }
+      } catch {}
+    }
+
+    attachStream(rawUrl, autoPlay);
+  }
+
+  (window as any).ptubePlayerLoad = loadMediaSource;
+
+  if (video && root) {
+    renderSpeedMenu();
+    renderSleepMenu();
+
+    const initSrc = root.getAttribute('data-initial-src') || '';
+    const initPoster = root.getAttribute('data-initial-poster') || '';
+    const initAuto = root.getAttribute('data-autoplay') === 'true';
+    if (initSrc) {
+      loadMediaSource(initSrc, { poster: initPoster, autoPlay: initAuto });
+    }
+
+    playBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      togglePlay();
+    });
+
+    // Click anywhere on player overlay/video toggles Play/Pause
+    root.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement;
+      if (target.closest('button, input, label, .cx-bottom-bar, .cx-scrubber-wrap, .cx-settings-panel')) {
+        return;
+      }
+      if (didHold2x) {
+        didHold2x = false;
+        return;
+      }
+      if (activeSettingsView) {
+        setSettingsView(null);
+        return;
+      }
+      togglePlay();
+    });
+
+    video.addEventListener('play', () => {
+      syncPlayIcons();
+      if (audio?.src) {
+        audio.currentTime = video.currentTime;
+        audio.play().catch(() => {});
+      }
+    });
+    video.addEventListener('pause', () => {
+      syncPlayIcons();
+      if (audio) audio.pause();
+    });
+    video.addEventListener('ended', () => {
+      if (sleepSetting === 'end') {
+        sleepSetting = null;
+        renderSleepMenu();
+      }
+    });
+    video.addEventListener('seeked', () => {
+      if (audio?.src) audio.currentTime = video.currentTime;
+    });
+    video.addEventListener('waiting', () => {
+      if (bufferingEl) bufferingEl.style.display = 'block';
+    });
+    video.addEventListener('playing', () => {
+      if (bufferingEl) bufferingEl.style.display = 'none';
+    });
+
+    video.addEventListener('timeupdate', () => {
+      const dur = video.duration || 0;
+      const cur = video.currentTime || 0;
+      const pct = dur > 0 ? (cur / dur) * 100 : 0;
+      if (playedBar) playedBar.style.width = `${pct}%`;
+      if (handleEl) handleEl.style.left = `${pct}%`;
+      if (timeCur) timeCur.textContent = fmtTime(cur);
+      if (timeDur) timeDur.textContent = fmtTime(dur);
+      if (bufferedBar && dur > 0 && video.buffered.length > 0) {
+        const bEnd = video.buffered.end(video.buffered.length - 1);
+        bufferedBar.style.width = `${(bEnd / dur) * 100}%`;
+      }
+    });
+
+    // Scrubber
+    scrubber?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const rect = scrubber.getBoundingClientRect();
+      const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      if (video.duration) video.currentTime = ratio * video.duration;
+    });
+    scrubber?.addEventListener('mousemove', (e) => {
+      const rect = scrubber.getBoundingClientRect();
+      const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      if (hoverTime && video.duration) {
+        hoverTime.textContent = fmtTime(ratio * video.duration);
+        hoverTime.style.left = `${ratio * 100}%`;
+        hoverTime.style.display = 'block';
+      }
+    });
+    scrubber?.addEventListener('mouseleave', () => {
+      if (hoverTime) hoverTime.style.display = 'none';
+    });
+
+    // Volume
+    muteBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleMute();
+    });
+    volSlider?.addEventListener('input', () => {
+      const v = parseFloat(volSlider.value);
+      video.volume = v;
+      video.muted = v === 0;
+      if (audio) {
+        audio.volume = v;
+        audio.muted = v === 0;
+      }
+      if (iconVol) iconVol.style.display = video.muted ? 'none' : 'block';
+      if (iconMuted) iconMuted.style.display = video.muted ? 'block' : 'none';
+      showVolumeOsd();
+    });
+
+    // Settings & Submenus
+    settingsBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setSettingsView(activeSettingsView ? null : 'main');
+    });
+    ccBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setSettingsView(activeSettingsView === 'subtitles' ? null : 'subtitles');
+    });
+    settingsMenu?.addEventListener('click', (e) => e.stopPropagation());
+
+    document.getElementById('cx-row-speed')?.addEventListener('click', () => setSettingsView('speed'));
+    document.getElementById('cx-row-quality')?.addEventListener('click', () => setSettingsView('quality'));
+    document.getElementById('cx-row-subtitles')?.addEventListener('click', () => setSettingsView('subtitles'));
+    document.getElementById('cx-row-sleeptimer')?.addEventListener('click', () => setSettingsView('sleeptimer'));
+    document.querySelectorAll('[data-back-main]').forEach((el) => {
+      el.addEventListener('click', () => setSettingsView('main'));
+    });
+
+    document.getElementById('cx-ambient-toggle')?.addEventListener('change', (e) => {
+      const on = (e.target as HTMLInputElement).checked;
+      root.style.boxShadow = on ? '0 0 60px rgba(255, 255, 255, 0.14)' : '';
+    });
+
+    // PiP & Fullscreen
+    pipBtn?.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      try {
+        if (document.pictureInPictureElement) await document.exitPictureInPicture();
+        else await video.requestPictureInPicture();
+      } catch {}
+    });
+    fsBtn?.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else await root.requestFullscreen();
+      } catch {}
+    });
+
+    // Double-tap seek ±5s & Hold 2x
+    let lastTap = 0;
+    let holdTimer: any = null;
+    root.addEventListener('pointerdown', (e) => {
+      const target = e.target as HTMLElement;
+      if (target.closest('button, input, label, .cx-bottom-bar, .cx-scrubber-wrap, .cx-settings-panel')) return;
+      showControlsTemp();
+      clearTimeout(holdTimer);
+      holdTimer = setTimeout(() => {
+        didHold2x = true;
+        video.playbackRate = 2;
+        if (audio) audio.playbackRate = 2;
+        if (hold2xEl) hold2xEl.style.display = 'flex';
+      }, 450);
+    });
+
+    const releaseHold = (e: PointerEvent) => {
+      clearTimeout(holdTimer);
+      if (hold2xEl && hold2xEl.style.display !== 'none') {
+        video.playbackRate = currentRate;
+        if (audio) audio.playbackRate = currentRate;
+        hold2xEl.style.display = 'none';
+        return;
+      }
+      if (e.pointerType === 'touch') {
+        const target = e.target as HTMLElement;
+        if (target.closest('button, input, label, .cx-bottom-bar, .cx-scrubber-wrap, .cx-settings-panel')) return;
+        const now = Date.now();
+        if (now - lastTap < 280) {
+          const rect = root.getBoundingClientRect();
+          const isLeft = e.clientX - rect.left < rect.width / 2;
+          video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + (isLeft ? -5 : 5)));
+          showSeekRipple(isLeft ? 'left' : 'right', 5);
+          lastTap = 0;
+        } else {
+          lastTap = now;
+        }
+      }
+    };
+
+    root.addEventListener('pointerup', releaseHold);
+    root.addEventListener('pointercancel', releaseHold);
+    root.addEventListener('mousemove', showControlsTemp);
+
+    // Keyboard shortcuts (Space/k, f, m, c, ArrowLeft/j, ArrowRight/l, ArrowUp/Down, Escape)
+    document.addEventListener('keydown', (e) => {
+      const tag = (document.activeElement?.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      switch (e.key) {
+        case ' ':
+        case 'k':
+        case 'K':
+          e.preventDefault();
+          togglePlay();
+          break;
+        case 'f':
+        case 'F':
+          e.preventDefault();
+          if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+          else root.requestFullscreen().catch(() => {});
+          break;
+        case 'm':
+        case 'M':
+          e.preventDefault();
+          toggleMute();
+          break;
+        case 'c':
+        case 'C':
+          e.preventDefault();
+          setSettingsView(activeSettingsView === 'subtitles' ? null : 'subtitles');
+          break;
+        case 'ArrowLeft':
+          e.preventDefault();
+          video.currentTime = Math.max(0, video.currentTime - 5);
+          showSeekRipple('left', 5);
+          showControlsTemp();
+          break;
+        case 'j':
+        case 'J':
+          e.preventDefault();
+          video.currentTime = Math.max(0, video.currentTime - 10);
+          showSeekRipple('left', 10);
+          showControlsTemp();
+          break;
+        case 'ArrowRight':
+          e.preventDefault();
+          video.currentTime = Math.min(video.duration || 0, video.currentTime + 5);
+          showSeekRipple('right', 5);
+          showControlsTemp();
+          break;
+        case 'l':
+        case 'L':
+          e.preventDefault();
+          video.currentTime = Math.min(video.duration || 0, video.currentTime + 10);
+          showSeekRipple('right', 10);
+          showControlsTemp();
+          break;
+        case 'ArrowUp':
+          e.preventDefault();
+          video.muted = false;
+          video.volume = Math.min(1, video.volume + 0.1);
+          if (audio) { audio.muted = false; audio.volume = video.volume; }
+          if (volSlider) volSlider.value = String(video.volume);
+          if (iconVol) iconVol.style.display = 'block';
+          if (iconMuted) iconMuted.style.display = 'none';
+          showVolumeOsd();
+          showControlsTemp();
+          break;
+        case 'ArrowDown':
+          e.preventDefault();
+          video.volume = Math.max(0, video.volume - 0.1);
+          video.muted = video.volume === 0;
+          if (audio) { audio.muted = video.muted; audio.volume = video.volume; }
+          if (volSlider) volSlider.value = String(video.volume);
+          if (iconVol) iconVol.style.display = video.muted ? 'none' : 'block';
+          if (iconMuted) iconMuted.style.display = video.muted ? 'block' : 'none';
+          showVolumeOsd();
+          showControlsTemp();
+          break;
+        case 'Escape':
+          if (activeSettingsView) setSettingsView(null);
+          break;
+      }
+    });
+  }
+</script>

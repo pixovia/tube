@@ -1,0 +1,81 @@
+---
+import { fmtDur, formatCount, timeAgo } from '../lib/ptubeServer';
+
+interface Props {
+  video: any;
+  isGrid?: boolean;
+  hideChannelAvatar?: boolean;
+}
+
+const { video, isGrid = true, hideChannelAvatar = false } = Astro.props;
+const channelName = video.User?.name || 'Pixovia User';
+const channelImage =
+  video.User?.image || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(channelName)}`;
+const channelUrl = video.User?.id ? `/user/${video.User.id}` : '#';
+const thumbUrl = video.thumbnail || `https://picsum.photos/seed/${video.id}/640/360`;
+const durationText = fmtDur(video.duration);
+---
+<div class={`group ${isGrid ? 'flex flex-col' : 'py-3 flex gap-3.5 border-b border-[#1e1e1e]'}`}>
+  <a
+    href={`/watch?v=${video.id}`}
+    class={`relative shrink-0 bg-[#272727] rounded-xl overflow-hidden ${isGrid ? 'w-full aspect-video mb-2.5' : 'w-44 sm:w-52 aspect-video'}`}
+  >
+    <img
+      src={thumbUrl}
+      alt={video.title}
+      loading="lazy"
+      class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+    />
+    {durationText && !video.is_live && (
+      <div class="absolute bottom-1.5 right-1.5 bg-black/80 text-white text-[10px] px-1.5 py-0.5 rounded font-medium">
+        {durationText}
+      </div>
+    )}
+    {video.is_live && (
+      <div class="absolute top-1.5 left-1.5 bg-red-600 text-white text-[10px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wide">
+        Live
+      </div>
+    )}
+  </a>
+
+  <div class="flex-1 min-w-0 py-0.5 flex gap-3">
+    {isGrid && !hideChannelAvatar && (
+      <a href={channelUrl} class={`shrink-0 mt-0.5 ${!video.User?.id ? 'pointer-events-none' : ''}`}>
+        <img src={channelImage} alt={channelName} class="w-9 h-9 rounded-full object-cover bg-[#272727]" />
+      </a>
+    )}
+    <div class="flex-1 min-w-0">
+      <a href={`/watch?v=${video.id}`}>
+        <h3
+          class={`text-white font-semibold line-clamp-2 mb-1 group-hover:text-blue-400 transition-colors ${isGrid ? 'text-sm md:text-base' : 'text-sm sm:text-base leading-snug'}`}
+          title={video.title}
+        >
+          {video.title}
+        </h3>
+      </a>
+      <div class="text-gray-400 text-xs flex flex-col gap-0.5">
+        {!isGrid && !hideChannelAvatar && (
+          <a
+            href={channelUrl}
+            class={`flex items-center gap-2 my-0.5 hover:text-white w-fit ${!video.User?.id ? 'pointer-events-none' : ''}`}
+          >
+            <img src={channelImage} alt={channelName} class="w-5 h-5 rounded-full object-cover bg-[#272727]" />
+            <span>{channelName}</span>
+          </a>
+        )}
+        {isGrid && !hideChannelAvatar && (
+          <a
+            href={channelUrl}
+            class={`hover:text-white w-fit transition-colors ${!video.User?.id ? 'pointer-events-none' : ''}`}
+          >
+            {channelName}
+          </a>
+        )}
+        <span>{formatCount(video.views)} views · {timeAgo(video.createdAt)}</span>
+      </div>
+      {!isGrid && video.description && (
+        <p class="text-gray-500 text-xs line-clamp-2 mt-1.5">{video.description}</p>
+      )}
+    </div>
+  </div>
+</div>

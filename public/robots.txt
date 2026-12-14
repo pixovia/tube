@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://ptube.pixovia.top/sitemap

@@ -1,0 +1,454 @@
+---
+import PTubeLayout from '../../layouts/PTubeLayout.astro';
+import {
+  fetchUserChannelServer,
+  fmtDur,
+  formatCount,
+  getAgeFromRequest,
+  getPTubeEnv,
+  timeAgo,
+} from '../../lib/ptubeServer';
+
+const env = getPTubeEnv(Astro.locals);
+const age = getAgeFromRequest(Astro.request);
+const userId = String(Astro.params.id || '').trim();
+
+const tabParam = Astro.url.searchParams.get('tab') || 'videos';
+const initialTab = ['videos', 'shorts', 'playlists'].includes(tabParam) ? tabParam : 'videos';
+const sortParam = Astro.url.searchParams.get('sort') || 'latest';
+const initialSort = (['latest', 'popular', 'oldest'].includes(sortParam)
+  ? sortParam
+  : 'latest') as 'latest' | 'popular' | 'oldest';
+
+const { channel, videos, shorts, playlists } = userId
+  ? await fetchUserChannelServer(env, userId, age, initialSort)
+  : { channel: null, videos: [], shorts: [], playlists: [] };
+
+const channelName = channel?.name || 'Pixovia User';
+const channelAvatar =
+  channel?.image ||
+  `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(channelName)}`;
+---
+<PTubeLayout title={`${channelName} - PTube`} description={`Watch videos from ${channelName} on PTube.`}>
+  {channel ? (
+    <div
+      id="ptube-channel-page"
+      data-initial-tab={initialTab}
+      data-initial-sort={initialSort}
+      data-channel-id={userId}
+      data-channel-name={channelName}
+      data-channel-avatar={channelAvatar}
+      class="max-w-6xl mx-auto relative"
+    >
+      <!-- Channel Header -->
+      <div class="px-4 md:px-8 pt-4 md:pt-6 pb-2">
+        <div class="flex items-center gap-4 mb-4 md:mb-6">
+          <img
+            src={channelAvatar}
+            alt={channelName}
+            class="w-16 h-16 md:w-28 md:h-28 rounded-full object-cover bg-[#272727] shrink-0"
+          />
+          <div class="flex-1 min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <h1 class="text-white text-xl md:text-3xl font-bold truncate">{channelName}</h1>
+              {channel.isOfficial && (
+                <span title="Official Channel" class="inline-flex items-center text-blue-400">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M12 2 9.2 4.2 5.6 4.4 4.4 7.8 2 10.6 3.2 14l-.8 3.6 3.2 1.8 1.6 3.3 3.6-.6 3.2 1.9 2.8-2.2 3.6-.2 1.2-3.4 2.4-2.8-1.2-3.4.8-3.6-3.2-1.8-1.6-3.3-3.6.6L12 2zm-1.1 13.7-3.4-3.4 1.4-1.4 2 2 4.6-4.6 1.4 1.4-6 6z" />
+                  </svg>
+                </span>
+              )}
+            </div>
+            {channel.username && (
+              <p class="text-xs text-gray-400 mt-0.5 truncate">@{channel.username}</p>
+            )}
+            <div class="flex items-center gap-2 text-gray-400 text-xs sm:text-sm mt-1 flex-wrap">
+              <span>{formatCount(videos.length)} videos</span>
+              {shorts.length > 0 && <span>• {formatCount(shorts.length)} shortz</span>}
+              {playlists.length > 0 && <span>• {formatCount(playlists.length)} playlists</span>}
+            </div>
+            {channel.bio && (
+              <p class="text-xs text-gray-300 mt-2 max-w-2xl line-clamp-2">{channel.bio}</p>
+            )}
+          </div>
+
+          <!-- Desktop Subscribe -->
+          <button
+            type="button"
+            data-channel-sub-btn
+            class="hidden md:flex shrink-0 font-bold px-5 py-2.5 rounded-full transition-colors items-center gap-2 bg-white text-black hover:bg-gray-200 cursor-pointer"
+          >
+            Subscribe
+          </button>
+        </div>
+
+        <!-- Mobile Full-Width Subscribe -->
+        <button
+          type="button"
+          data-channel-sub-btn
+          class="md:hidden w-full py-2.5 rounded-full font-semibold text-sm mb-4 transition-colors flex items-center justify-center gap-2 bg-white text-black cursor-pointer"
+        >
+          Subscribe
+        </button>
+
+        <!-- Tabs -->
+        <div class="flex border-b border-[#272727] overflow-x-auto -mx-4 px-4 md:mx-0 md:px-0 no-scrollbar">
+          <button
+            type="button"
+            data-channel-tab="videos"
+            class={`px-4 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+              initialTab === 'videos'
+                ? 'border-white text-white'
+                : 'border-transparent text-gray-400 hover:text-white'
+            }`}
+          >
+            Videos
+          </button>
+          <button
+            type="button"
+            data-channel-tab="shorts"
+            class={`px-4 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+              initialTab === 'shorts'
+                ? 'border-white text-white'
+                : 'border-transparent text-gray-400 hover:text-white'
+            }`}
+          >
+            Shortz
+          </button>
+          <button
+            type="button"
+            data-channel-tab="playlists"
+            class={`px-4 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+              initialTab === 'playlists'
+                ? 'border-white text-white'
+                : 'border-transparent text-gray-400 hover:text-white'
+            }`}
+          >
+            Playlists
+          </button>
+        </div>
+      </div>
+
+      <!-- Tab Content -->
+      <div class="px-4 md:px-8 py-4">
+        <!-- Sort Chips (Videos & Shortz) -->
+        <div
+          id="ptube-channel-sort-bar"
+          class={`flex gap-2 mb-4 overflow-x-auto no-scrollbar pb-1 ${
+            initialTab === 'playlists' ? 'hidden' : ''
+          }`}
+        >
+          {(['latest', 'popular', 'oldest'] as const).map((s) => (
+            <button
+              type="button"
+              data-channel-sort={s}
+              class={`px-4 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition-colors border cursor-pointer ${
+                initialSort === s
+                  ? 'bg-white text-black border-white'
+                  : 'bg-transparent text-white border-[#383838] hover:border-white'
+              }`}
+            >
+              {s.charAt(0).toUpperCase() + s.slice(1)}
+            </button>
+          ))}
+        </div>
+
+        <!-- Videos Panel -->
+        <div
+          id="ptube-panel-videos"
+          class={initialTab === 'videos' ? '' : 'hidden'}
+        >
+          {videos.length === 0 ? (
+            <div class="flex flex-col items-center justify-center py-20 text-center">
+              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" class="text-gray-600 mb-3">
+                <rect x="2" y="4" width="20" height="16" rx="2" />
+                <path d="m10 9 5 3-5 3z" />
+              </svg>
+              <p class="text-gray-400 text-sm mb-4">No videos found. Content may be age restricted.</p>
+              <button
+                type="button"
+                data-open-age-btn
+                class="bg-[#272727] text-white px-4 py-2 rounded-full text-sm font-medium hover:bg-[#383838] transition-colors cursor-pointer"
+              >
+                Change Age Settings
+              </button>
+            </div>
+          ) : (
+            <div id="ptube-videos-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-y-6 gap-x-4 sm:gap-4">
+              {videos.map((v) => (
+                <a
+                  href={`/watch?v=${v.id}`}
+                  data-created={new Date(v.createdAt || 0).getTime()}
+                  data-views={Number(v.views || 0)}
+                  class="flex flex-col group"
+                >
+                  <div class="relative aspect-video rounded-xl overflow-hidden mb-2.5 bg-[#272727]">
+                    <img
+                      src={v.thumbnail || `https://picsum.photos/seed/${v.id}/640/360`}
+                      alt={v.title}
+                      class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                      loading="lazy"
+                    />
+                    {fmtDur(v.duration) && (
+                      <div class="absolute bottom-2 right-2 md:bottom-1.5 md:right-1.5 bg-black/85 text-white text-xs md:text-[11px] px-2 py-0.5 md:px-1.5 rounded-md md:rounded font-semibold">
+                        {fmtDur(v.duration)}
+                      </div>
+                    )}
+                  </div>
+                  <div class="flex-1 min-w-0">
+                    <h3 class="text-white text-sm font-medium line-clamp-2 group-hover:text-blue-400 transition-colors leading-snug">
+                      {v.title}
+                    </h3>
+                    <p class="text-gray-400 text-xs mt-1">
+                      {formatCount(v.views)} views • {timeAgo(v.createdAt)}
+                    </p>
+                  </div>
+                </a>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <!-- Shortz Panel -->
+        <div
+          id="ptube-panel-shorts"
+          class={initialTab === 'shorts' ? '' : 'hidden'}
+        >
+          {shorts.length === 0 ? (
+            <div class="flex flex-col items-center justify-center py-20 text-center">
+              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" class="text-gray-600 mb-3">
+                <rect x="6" y="2" width="12" height="20" rx="2" />
+                <path d="m10 9 5 3-5 3z" />
+              </svg>
+              <p class="text-gray-400 text-sm mb-4">No shortz found. Content may be age restricted.</p>
+              <button
+                type="button"
+                data-open-age-btn
+                class="bg-[#272727] text-white px-4 py-2 rounded-full text-sm font-medium hover:bg-[#383838] transition-colors cursor-pointer"
+              >
+                Change Age Settings
+              </button>
+            </div>
+          ) : (
+            <div id="ptube-shorts-grid" class="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2 md:gap-3">
+              {shorts.map((s) => (
+                <a
+                  href={`/shortz/${s.id}`}
+                  data-created={new Date(s.createdAt || 0).getTime()}
+                  data-views={Number(s.views || 0)}
+                  class="flex flex-col group"
+                >
+                  <div class="relative aspect-[9/16] rounded-xl overflow-hidden bg-[#272727] mb-1.5">
+                    <img
+                      src={s.thumbnail || `https://picsum.photos/seed/${s.id}/400/700`}
+                      alt={s.title}
+                      class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                      loading="lazy"
+                    />
+                  </div>
+                  <p class="text-white text-xs font-medium line-clamp-2 leading-snug">{s.title}</p>
+                  <p class="text-gray-400 text-[10px] mt-0.5">{formatCount(s.views)} views</p>
+                </a>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <!-- Playlists Panel -->
+        <div
+          id="ptube-panel-playlists"
+          class={initialTab === 'playlists' ? '' : 'hidden'}
+        >
+          {playlists.length === 0 ? (
+            <div class="flex flex-col items-center justify-center py-20 text-center">
+              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" class="text-gray-600 mb-3">
+                <path d="M21 15V6M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM12 12H3M16 6H3M12 18H3" />
+              </svg>
+              <p class="text-gray-400 text-sm">No public playlists found.</p>
+            </div>
+          ) : (
+            <>
+              <!-- Desktop Grid -->
+              <div class="hidden md:grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                {playlists.map((p) => (
+                  <a href={`/playlist?list=${p.id}`} class="flex flex-col group cursor-pointer">
+                    <div class="relative aspect-video rounded-xl overflow-hidden bg-[#272727] mb-2">
+                      {p.thumbnail ? (
+                        <img src={p.thumbnail} alt={p.name} class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200" loading="lazy" />
+                      ) : (
+                        <div class="w-full h-full flex items-center justify-center text-gray-500">
+                          <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                            <path d="M21 15V6M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM12 12H3M16 6H3M12 18H3" />
+                          </svg>
+                        </div>
+                      )}
+                      <div class="absolute bottom-1.5 right-1.5 bg-black/80 text-white text-[10px] px-1.5 py-0.5 rounded flex items-center gap-1">
+                        <span>≡</span> {p.fileCount || 0} videos
+                      </div>
+                    </div>
+                    <h3 class="text-white text-sm font-medium line-clamp-2 group-hover:text-blue-400">{p.name}</h3>
+                    <p class="text-gray-400 text-xs mt-0.5">{channelName} • Playlist</p>
+                    <p class="text-blue-400 text-xs mt-0.5 hover:underline">View full playlist</p>
+                  </a>
+                ))}
+              </div>
+
+              <!-- Mobile List -->
+              <div class="md:hidden flex flex-col gap-3">
+                {playlists.map((p) => (
+                  <a href={`/playlist?list=${p.id}`} class="flex gap-3 group cursor-pointer items-center">
+                    <div class="relative w-36 aspect-video rounded-xl overflow-hidden bg-[#272727] shrink-0">
+                      {p.thumbnail ? (
+                        <img src={p.thumbnail} alt={p.name} class="w-full h-full object-cover" loading="lazy" />
+                      ) : (
+                        <div class="w-full h-full flex items-center justify-center text-gray-500">
+                          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                            <path d="M21 15V6M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM12 12H3M16 6H3M12 18H3" />
+                          </svg>
+                        </div>
+                      )}
+                      <div class="absolute bottom-1 right-1 bg-black/80 text-white text-[9px] px-1 rounded flex items-center gap-0.5">
+                        <span>≡</span> {p.fileCount || 0}
+                      </div>
+                    </div>
+                    <div class="flex-1 min-w-0">
+                      <h3 class="text-white text-sm font-semibold line-clamp-2 mb-0.5 group-hover:text-blue-400">{p.name}</h3>
+                      <p class="text-gray-400 text-xs">{channelName} • Playlist</p>
+                      <p class="text-blue-400 text-xs mt-0.5">View full playlist</p>
+                    </div>
+                  </a>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  ) : (
+    <div class="p-12 text-center text-gray-400">
+      <h1 class="text-xl font-bold text-white mb-2">Channel not found</h1>
+      <p class="text-sm mb-5">This user does not exist or has no public content.</p>
+      <a href="/" class="px-5 py-2.5 rounded-full bg-white text-black font-semibold text-sm">Back to Home</a>
+    </div>
+  )}
+
+  <script>
+    import { isChannelSubscribed, toggleChannelSubscription } from '../../lib/subscriptionsClient';
+
+    const pageEl = document.getElementById('ptube-channel-page');
+    if (pageEl) {
+      let activeTab = pageEl.getAttribute('data-initial-tab') || 'videos';
+      let activeSort = pageEl.getAttribute('data-initial-sort') || 'latest';
+      const channelId = pageEl.getAttribute('data-channel-id') || '';
+      const channelName = pageEl.getAttribute('data-channel-name') || '';
+      const channelAvatar = pageEl.getAttribute('data-channel-avatar') || '';
+
+      const sortBar = document.getElementById('ptube-channel-sort-bar');
+      const panels: Record<string, HTMLElement | null> = {
+        videos: document.getElementById('ptube-panel-videos'),
+        shorts: document.getElementById('ptube-panel-shorts'),
+        playlists: document.getElementById('ptube-panel-playlists'),
+      };
+
+      function syncUrl() {
+        const u = new URL(window.location.href);
+        u.searchParams.set('tab', activeTab);
+        u.searchParams.set('sort', activeSort);
+        window.history.replaceState({}, '', u.toString());
+      }
+
+      function switchTab(tab: string) {
+        activeTab = tab;
+        document.querySelectorAll('[data-channel-tab]').forEach((btn) => {
+          const isAct = btn.getAttribute('data-channel-tab') === tab;
+          btn.classList.toggle('border-white', isAct);
+          btn.classList.toggle('text-white', isAct);
+          btn.classList.toggle('border-transparent', !isAct);
+          btn.classList.toggle('text-gray-400', !isAct);
+        });
+        Object.entries(panels).forEach(([k, el]) => {
+          el?.classList.toggle('hidden', k !== tab);
+        });
+        sortBar?.classList.toggle('hidden', tab === 'playlists');
+        syncUrl();
+      }
+
+      function sortGrid(gridId: string, sort: string) {
+        const grid = document.getElementById(gridId);
+        if (!grid) return;
+        const cards = Array.from(grid.children) as HTMLElement[];
+        cards.sort((a, b) => {
+          const ca = Number(a.getAttribute('data-created') || 0);
+          const cb = Number(b.getAttribute('data-created') || 0);
+          const va = Number(a.getAttribute('data-views') || 0);
+          const vb = Number(b.getAttribute('data-views') || 0);
+          if (sort === 'popular') return vb - va;
+          if (sort === 'oldest') return ca - cb;
+          return cb - ca;
+        });
+        cards.forEach((c) => grid.appendChild(c));
+      }
+
+      function applySort(sort: string) {
+        activeSort = sort;
+        document.querySelectorAll('[data-channel-sort]').forEach((btn) => {
+          const isAct = btn.getAttribute('data-channel-sort') === sort;
+          btn.className = `px-4 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition-colors border cursor-pointer ${
+            isAct
+              ? 'bg-white text-black border-white'
+              : 'bg-transparent text-white border-[#383838] hover:border-white'
+          }`;
+        });
+        sortGrid('ptube-videos-grid', sort);
+        sortGrid('ptube-shorts-grid', sort);
+        syncUrl();
+      }
+
+      document.querySelectorAll('[data-channel-tab]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const t = btn.getAttribute('data-channel-tab') || 'videos';
+          switchTab(t);
+        });
+      });
+
+      document.querySelectorAll('[data-channel-sort]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const s = btn.getAttribute('data-channel-sort') || 'latest';
+          applySort(s);
+        });
+      });
+
+      document.querySelectorAll('[data-open-age-btn]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          window.dispatchEvent(new Event('open-age-modal'));
+        });
+      });
+
+      // Subscriptions sync (stores channel userId in ptube_user_prefs.subscribedChannels)
+      function syncSubButtons() {
+        if (!channelId && !channelName) return;
+        const isSub = isChannelSubscribed(channelId, channelName);
+        document.querySelectorAll('[data-channel-sub-btn]').forEach((btn) => {
+          btn.textContent = isSub ? 'Subscribed' : 'Subscribe';
+          if (isSub) {
+            btn.classList.remove('bg-white', 'text-black', 'hover:bg-gray-200');
+            btn.classList.add('bg-[#272727]', 'text-white', 'hover:bg-[#383838]');
+          } else {
+            btn.classList.add('bg-white', 'text-black', 'hover:bg-gray-200');
+            btn.classList.remove('bg-[#272727]', 'text-white', 'hover:bg-[#383838]');
+          }
+        });
+      }
+
+      document.querySelectorAll('[data-channel-sub-btn]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (!channelId && !channelName) return;
+          toggleChannelSubscription(channelId, channelName, channelAvatar);
+          syncSubButtons();
+        });
+      });
+
+      syncSubButtons();
+    }
+  </script>
+</PTubeLayout>
