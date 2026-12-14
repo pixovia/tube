@@ -1,7 +1,13 @@
 ---
 import PTubeLayout from '../layouts/PTubeLayout.astro';
 ---
-<PTubeLayout title="Subscriptions - PTube" description="Latest videos and shortz from your subscribed channels on PTube.">
+<PTubeLayout
+  title="Subscriptions - PTube"
+  description="Latest videos and shortz from your subscribed channels on PTube."
+  canonicalPath="/subscriptions"
+  robots="noindex, nofollow"
+  breadcrumbs={[{ name: 'Home', path: '/' }, { name: 'Subscriptions', path: '/subscriptions' }]}
+>
   <div id="ptube-subs-root" class="min-h-[60vh]">
     <div class="p-8 text-center text-gray-400 text-sm">Loading subscriptions...</div>
   </div>

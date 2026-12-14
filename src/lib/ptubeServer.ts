@@ -113,8 +113,17 @@ export function formatCount(num?: number | null): string {
   return String(num);
 }
 
-export function fmtDur(seconds?: number | null): string {
-  if (!seconds || seconds <= 0) return '';
+export function fmtDur(seconds?: number | string | null): string {
+  if (seconds === undefined || seconds === null || seconds === '') return '';
+  if (typeof seconds === 'string') {
+    const trimmed = seconds.trim();
+    if (!trimmed) return '';
+    if (/^\d{1,3}:\d{2}(?::\d{2})?$/.test(trimmed)) return trimmed;
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || parsed <= 0) return '';
+    seconds = parsed;
+  }
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) return '';
   const hrs = Math.floor(seconds / 3600);
   const mins = Math.floor((seconds % 3600) / 60);
   const secs = Math.floor(seconds % 60);
@@ -716,6 +725,7 @@ export async function fetchExternalWatchServer(
       channelTitle: 'YouTube',
       channelId: '',
       channelUrl: '',
+      channelAvatar: '',
       description: '',
       views: 0,
       createdAt: null,
@@ -731,12 +741,26 @@ export async function fetchExternalWatchServer(
           const v = d?.items?.[0];
           if (v) {
             const chId = v.snippet?.channelId || '';
+            let chAvatar = '';
+            if (chId) {
+              try {
+                const cRes = await fetch(
+                  `https://www.googleapis.com/youtube/v3/channels?part=snippet&id=${encodeURIComponent(chId)}&key=${encodeURIComponent(env.youtubeApiKey)}`
+                );
+                if (cRes.ok) {
+                  const cData: any = await cRes.json();
+                  const chThumb = cData?.items?.[0]?.snippet?.thumbnails;
+                  chAvatar = chThumb?.medium?.url || chThumb?.default?.url || '';
+                }
+              } catch {}
+            }
             item = {
               id: ytId,
               title: v.snippet?.title || item.title,
               channelTitle: v.snippet?.channelTitle || 'YouTube',
               channelId: chId,
               channelUrl: chId ? `https://www.youtube.com/channel/${encodeURIComponent(chId)}` : '',
+              channelAvatar: chAvatar,
               description: v.snippet?.description || '',
               views: Number(v.statistics?.viewCount || 0),
               createdAt: v.snippet?.publishedAt || null,
@@ -798,15 +822,24 @@ export async function fetchExternalWatchServer(
     if (!item) return { mode: 'learn', item: null, servers: [] };
 
     const learnUrl = `https://learn.pixovia.workers.dev/study/1000/lecture/${encodeURIComponent(item.id)}`;
-    const rawSource = item.video_url ?? item.url ?? item.plp_url ?? '';
+    const rawSource = item.videourl ?? item.video_url ?? item.url ?? item.plp_url ?? item.servers ?? '';
     const parsedServers = parseServersFromUrlField(rawSource);
-    const hasPixoviaWorker = parsedServers.some((s) =>
-      String(s.url || '').toLowerCase().includes('.pixovia.workers.dev')
-    );
-    const nonWorkerServers = parsedServers.filter(
-      (s) => s.url && !String(s.url).toLowerCase().includes('.pixovia.workers.dev')
-    );
-    const requiresLearningSite = nonWorkerServers.length === 0 || hasPixoviaWorker;
+    const nonWorkerServers = parsedServers
+      .filter((s) => s.url && !String(s.url).toLowerCase().includes('pixovia.workers.dev'))
+      .map((s) => {
+        const u = String(s.url || '').trim();
+        const ytMatch = u.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/)([a-zA-Z0-9_-]{11})/i);
+        if (ytMatch) {
+          return {
+            ...s,
+            name: s.name || 'YouTube',
+            url: `https://www.youtube-nocookie.com/embed/${encodeURIComponent(ytMatch[1])}?autoplay=1&rel=0&modestbranding=1&iv_load_policy=3`,
+            category: 'embed' as const,
+          };
+        }
+        return s;
+      });
+    const requiresLearningSite = nonWorkerServers.length === 0;
 
     // Parse notes_url attachments
     const attachments: Array<{ title: string; url: string }> = [];
@@ -880,6 +913,7 @@ export async function fetchExternalWatchServer(
         requiresLearningSite,
         learnUrl,
       },
+      topicId: firstTopicId || null,
       topicTitle: topicTitle || 'Topic Lectures',
       topicLectures,
       attachments,

@@ -8,8 +8,26 @@ const env = getPTubeEnv(Astro.locals);
 const age = getAgeFromRequest(Astro.request);
 const name = String(Astro.params.name || '').trim();
 const { videos, shorts } = name ? await fetchHashtagServer(env, name, age) : { videos: [], shorts: [] };
+const hashtagCanonical = `/hashtag/${encodeURIComponent(name)}`;
+const hashtagDesc = `Watch ${videos.length} videos and ${shorts.length} shortz tagged #${name} on Pixovia PTube.`;
 ---
-<PTubeLayout title={`#${name} - PTube`} description={`Videos and Shortz tagged #${name} on PTube.`}>
+<PTubeLayout
+  title={`#${name} - PTube`}
+  description={hashtagDesc}
+  keywords={`#${name}, ${name}, Videos, Shortz, PTube, Pixovia`}
+  ogImage={videos[0]?.thumbnail || shorts[0]?.thumbnail || '/favicon.svg'}
+  canonicalPath={hashtagCanonical}
+  breadcrumbs={[
+    { name: 'Home', path: '/' },
+    { name: `#${name}`, path: hashtagCanonical },
+  ]}
+  extraJsonLd={{
+    '@type': 'CollectionPage',
+    name: `#${name} - PTube`,
+    description: hashtagDesc,
+    url: `${Astro.url.origin.replace(/\/$/, '')}${hashtagCanonical}`,
+  }}
+>
   <div class="px-4 py-6 md:px-6">
     <h1 class="text-2xl font-bold text-white mb-6">#{name}</h1>
     {shorts.length > 0 && (

@@ -45,9 +45,57 @@ if (env.supabaseUrl && dbKey) {
   } catch {}
 }
 
-const activeTitle = initialShorts[0]?.title ? `${initialShorts[0].title} - Shortz - PTube` : 'Shortz - PTube';
+const activeShort = initialShorts[0] || null;
+const activeTitle = activeShort?.title ? `${activeShort.title} - Shortz - PTube` : 'Shortz - PTube';
+const shortzCanonical = targetId ? `/shortz/${encodeURIComponent(targetId)}` : '/shortz';
+const shortzDesc = activeShort?.description
+  ? String(activeShort.description).slice(0, 155)
+  : 'Watch bite-sized vertical videos and Shortz on Pixovia PTube.';
+const shortzOrigin = Astro.url.origin.replace(/\/$/, '');
+const shortzBreadcrumbs = [
+  { name: 'Home', path: '/' },
+  { name: 'Shortz', path: '/shortz' },
+  ...(targetId && activeShort?.title ? [{ name: activeShort.title, path: shortzCanonical }] : []),
+];
+const shortzJsonLd = activeShort
+  ? {
+      '@type': 'VideoObject',
+      name: activeShort.title || 'Shortz Video',
+      description: shortzDesc,
+      thumbnailUrl: activeShort.thumbnail || `${shortzOrigin}/favicon.svg`,
+      uploadDate: activeShort.createdAt || new Date().toISOString(),
+      url: `${shortzOrigin}${shortzCanonical}`,
+      interactionStatistic: [
+        {
+          '@type': 'InteractionCounter',
+          interactionType: { '@type': 'WatchAction' },
+          userInteractionCount: Number(activeShort.views || 0),
+        },
+        {
+          '@type': 'InteractionCounter',
+          interactionType: { '@type': 'LikeAction' },
+          userInteractionCount: Number(activeShort.likeCount || 0),
+        },
+      ],
+    }
+  : {
+      '@type': 'CollectionPage',
+      name: 'Shortz - PTube',
+      description: shortzDesc,
+      url: `${shortzOrigin}${shortzCanonical}`,
+    };
 ---
-<PTubeLayout title={activeTitle} description="Watch bite-sized videos and Shortz on PTube." hideMobileTopbar={true}>
+<PTubeLayout
+  title={activeTitle}
+  description={shortzDesc}
+  keywords={`${activeShort?.title ? `${activeShort.title}, ` : ''}Shortz, Short Videos, PTube, Pixovia`}
+  ogImage={activeShort?.thumbnail || '/favicon.svg'}
+  ogType={activeShort ? 'video.other' : 'website'}
+  canonicalPath={shortzCanonical}
+  breadcrumbs={shortzBreadcrumbs}
+  extraJsonLd={shortzJsonLd}
+  hideMobileTopbar={true}
+>
   <div
     id="ptube-shortz-container"
     data-initial-shorts={JSON.stringify(initialShorts)}

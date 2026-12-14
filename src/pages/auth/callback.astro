@@ -1,7 +1,13 @@
 ---
 import PTubeLayout from '../../layouts/PTubeLayout.astro';
 ---
-<PTubeLayout title="Signing in... - PTube" hideSidebar={true}>
+<PTubeLayout
+  title="Signing in... - PTube"
+  description="Completing Pixovia PAuth sign-in."
+  canonicalPath="/auth/callback"
+  robots="noindex, nofollow"
+  hideSidebar={true}
+>
   <div class="max-w-md mx-auto py-24 px-4 text-center">
     <div id="ptube-callback-status" class="p-6 rounded-2xl bg-yt-spec-raised-background border border-yt-spec-10-percent-layer">
       <h1 class="text-lg font-bold text-white mb-2">Completing PAuth Sign-In...</h1>

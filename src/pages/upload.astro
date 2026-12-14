@@ -1,7 +1,13 @@
 ---
 import PTubeLayout from '../layouts/PTubeLayout.astro';
 ---
-<PTubeLayout title="Upload Video - PTube">
+<PTubeLayout
+  title="Upload Video - PTube"
+  description="Upload and share videos on Pixovia PTube."
+  canonicalPath="/upload"
+  robots="noindex, nofollow"
+  breadcrumbs={[{ name: 'Home', path: '/' }, { name: 'Upload', path: '/upload' }]}
+>
   <div class="max-w-2xl mx-auto px-4 py-10">
     <div class="p-6 rounded-2xl bg-yt-spec-raised-background border border-yt-spec-10-percent-layer">
       <h1 class="text-2xl font-bold text-white mb-2">Upload to PTube</h1>

@@ -4,7 +4,13 @@ import { getAgeFromRequest } from '../lib/ptubeServer';
 
 const currentAge = getAgeFromRequest(Astro.request);
 ---
-<PTubeLayout title="Profile - PTube" description="Manage your PTube profile, content age group, playlists, and subscriptions.">
+<PTubeLayout
+  title="Profile - PTube"
+  description="Manage your PTube profile, content age group, playlists, and subscriptions."
+  canonicalPath="/profile"
+  robots="noindex, nofollow"
+  breadcrumbs={[{ name: 'Home', path: '/' }, { name: 'Profile', path: '/profile' }]}
+>
   <div id="ptube-profile-root">
     <!-- SSR Initial Guest View (upgraded immediately on client if signed in) -->
     <div class="max-w-lg mx-auto px-4 py-8 flex flex-col gap-6">

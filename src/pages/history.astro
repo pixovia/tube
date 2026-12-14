@@ -1,7 +1,13 @@
 ---
 import PTubeLayout from '../layouts/PTubeLayout.astro';
 ---
-<PTubeLayout title="Watch History - PTube">
+<PTubeLayout
+  title="Watch History - PTube"
+  description="View and manage your PTube watch history."
+  canonicalPath="/history"
+  robots="noindex, nofollow"
+  breadcrumbs={[{ name: 'Home', path: '/' }, { name: 'Watch History', path: '/history' }]}
+>
   <div class="max-w-5xl mx-auto px-4 py-6">
     <div class="flex items-center justify-between mb-6">
       <h1 class="text-2xl font-bold text-white">Watch History</h1>

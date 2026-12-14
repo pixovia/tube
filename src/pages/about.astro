@@ -1,7 +1,14 @@
 ---
 import PTubeLayout from '../layouts/PTubeLayout.astro';
 ---
-<PTubeLayout title="About - PTube">
+<PTubeLayout
+  title="About - PTube"
+  description="Learn about Pixovia PTube, our video and shortz platform, and how we organize content."
+  keywords="About PTube, Pixovia, Video Platform"
+  canonicalPath="/about"
+  breadcrumbs={[{ name: 'Home', path: '/' }, { name: 'About', path: '/about' }]}
+  extraJsonLd={{ '@type': 'AboutPage', name: 'About PTube' }}
+>
   <div class="max-w-3xl mx-auto px-4 py-8">
     <h1 class="text-2xl font-bold text-white mb-4">About PTube</h1>
     <p class="text-sm text-yt-spec-text-secondary leading-relaxed">

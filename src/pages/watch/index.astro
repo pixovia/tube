@@ -70,7 +70,11 @@ if (!video) {
 }
 
 const allServers = isExternalMode
-  ? (extResult?.servers || []).map((s) => ({ ...s, external: false }))
+  ? (extResult?.servers || []).map((s: any, idx: number) => ({
+      ...s,
+      key: s.key || `ext_${idx}`,
+      external: false,
+    }))
   : video
     ? parseServersFromUrlField(video.url)
     : [];
@@ -89,12 +93,27 @@ const channelName = isExternalMode
   : video?.User?.name || 'Unknown Channel';
 const channelAvatar = isExternalMode
   ? extResult?.mode === 'youtube'
-    ? 'https://img.magnific.com/premium-vector/youtube-app-round-icon-social-media-logo-vector-illustration_277909-797.jpg'
+    ? video?.channelAvatar ||
+      'https://img.magnific.com/premium-vector/youtube-app-round-icon-social-media-logo-vector-illustration_277909-797.jpg'
     : extResult?.mode === 'learn'
       ? 'https://learn.pixovia.workers.dev/apple-touch-icon.png'
       : 'https://miro.medium.com/1*Y9-6_bh5a00rJWWoQ28NMQ.jpeg'
   : video?.User?.image ||
     `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(channelName)}`;
+
+function linkifyDescription(text: string): string {
+  const escaped = String(text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+  return escaped.replace(
+    /(https?:\/\/[^\s<]+)/gi,
+    (url) =>
+      `<a href="${url}" target="_blank" rel="noopener noreferrer" class="text-blue-400 hover:underline break-all">${url}</a>`
+  );
+}
+const descriptionHtml = linkifyDescription(video?.description || 'No description provided.');
 const channelUrl = !isExternalMode && video?.userId
   ? `/user/${video.userId}`
   : extResult?.mode === 'youtube'
@@ -114,7 +133,7 @@ const saveItemKey = isExternalMode
       ? `l:${learnId}`
       : movieId
         ? `m:${movieId}`
-        : `tv:${tvId}`
+        : `tv:${tvId}:${seasonParam}:${epParam}`
   : videoId;
 
 const orderedAlbumFiles =
@@ -151,12 +170,83 @@ const fileSizeLabel = video?.fileSize
     ? `${(Number(video.fileSize) / (1024 * 1024 * 1024)).toFixed(2)} GB`
     : `${(Number(video.fileSize) / (1024 * 1024)).toFixed(2)} MB`
   : '';
+
+const origin = Astro.url.origin.replace(/\/$/, '');
+const watchCanonicalPath = Astro.url.pathname + Astro.url.search;
+const watchSeoTitle = video ? `${video.title} - PTube` : 'Video Not Found - PTube';
+const watchViews = Number(video?.views || 0);
+const watchLikes = Number(video?.likeCount || 0);
+const rawWatchDesc = String(video?.description || '').trim();
+const watchSeoDesc = video
+  ? rawWatchDesc
+    ? `${rawWatchDesc.slice(0, 150)}${rawWatchDesc.length > 150 ? '...' : ''}`
+    : `Watch ${video.title} by ${channelName} on Pixovia PTube.`
+  : 'Watch videos, shortz, and live streams on Pixovia PTube.';
+const watchThumb = video?.thumbnail
+  ? video.thumbnail.startsWith('http')
+    ? video.thumbnail
+    : `${origin}${video.thumbnail}`
+  : `${origin}/favicon.svg`;
+const watchBreadcrumbs = [
+  { name: 'Home', path: '/' },
+  ...(!isExternalMode && video?.userId ? [{ name: channelName, path: `/user/${video.userId}` }] : []),
+  { name: video?.title || 'Watch', path: watchCanonicalPath },
+];
+const watchDurationIso =
+  video?.duration && Number(video.duration) > 0
+    ? `PT${Math.floor(Number(video.duration) / 60)}M${Math.floor(Number(video.duration) % 60)}S`
+    : undefined;
+const watchExtraJsonLd = video
+  ? extResult?.mode === 'movie'
+    ? {
+        '@type': 'Movie',
+        name: video.title,
+        description: watchSeoDesc,
+        image: watchThumb,
+        url: `${origin}${watchCanonicalPath}`,
+        datePublished: video.createdAt || undefined,
+      }
+    : {
+        '@type': 'VideoObject',
+        name: video.title,
+        description: watchSeoDesc,
+        thumbnailUrl: watchThumb,
+        uploadDate: video.createdAt || new Date().toISOString(),
+        url: `${origin}${watchCanonicalPath}`,
+        ...(watchDurationIso ? { duration: watchDurationIso } : {}),
+        ...(tagNames.length > 0 ? { keywords: tagNames.join(', ') } : {}),
+        author: {
+          '@type': 'Person',
+          name: channelName,
+          ...(channelUrl && channelUrl !== '#'
+            ? { url: channelUrl.startsWith('http') ? channelUrl : `${origin}${channelUrl}` }
+            : {}),
+        },
+        interactionStatistic: [
+          {
+            '@type': 'InteractionCounter',
+            interactionType: { '@type': 'WatchAction' },
+            userInteractionCount: watchViews,
+          },
+          {
+            '@type': 'InteractionCounter',
+            interactionType: { '@type': 'LikeAction' },
+            userInteractionCount: watchLikes,
+          },
+        ],
+      }
+  : null;
 ---
 <PTubeLayout
-  title={video ? `${video.title} - PTube` : 'Video Not Found - PTube'}
-  description={video?.description || 'Watch video on Pixovia PTube.'}
-  keywords={tagNames.join(', ') || undefined}
+  title={watchSeoTitle}
+  description={watchSeoDesc}
+  keywords={tagNames.length > 0 ? `${tagNames.join(', ')}, ${video?.title || ''}, PTube` : `${video?.title || 'Watch'}, PTube, Pixovia`}
   ogImage={video?.thumbnail || '/favicon.svg'}
+  ogType={video ? 'video.other' : 'website'}
+  canonicalPath={watchCanonicalPath}
+  breadcrumbs={watchBreadcrumbs}
+  extraJsonLd={watchExtraJsonLd}
+  robots={video ? 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1' : 'noindex, follow'}
   hideSidebar={true}
 >
   {video ? (
@@ -339,6 +429,18 @@ const fileSizeLabel = video?.fileSize
                   </button>
                 )}
 
+                {(extResult?.mode === 'movie' || extResult?.mode === 'tv') && (
+                  <button
+                    id="ptube-tmdb-download-btn"
+                    type="button"
+                    class="flex items-center gap-2 bg-[#272727] hover:bg-[#3f3f3f] px-3 md:px-4 h-9 md:h-10 rounded-full shrink-0 text-white text-sm transition-colors cursor-pointer"
+                    title="Download"
+                  >
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                    <span class="hidden sm:inline font-medium">Download</span>
+                  </button>
+                )}
+
                 {extResult?.mode === 'learn' && extResult.attachments && extResult.attachments.length > 0 && (
                   <button
                     id="ptube-attachments-btn"
@@ -379,9 +481,7 @@ const fileSizeLabel = video?.fileSize
                 <span>{timeAgo(video.createdAt)}</span>
                 <span id="ptube-desc-more-label" class="ml-auto text-xs text-gray-400">...more</span>
               </div>
-              <p id="ptube-desc-text" class="text-white whitespace-pre-wrap line-clamp-2">
-                {video.description || 'No description provided.'}
-              </p>
+              <p id="ptube-desc-text" class="text-white whitespace-pre-wrap line-clamp-2" set:html={descriptionHtml}></p>
               {tagNames.length > 0 && (
                 <div class="hidden md:flex flex-wrap gap-2 mt-3">
                   {tagNames.map((t) => (
@@ -521,6 +621,25 @@ const fileSizeLabel = video?.fileSize
                   <h3 class="text-white font-bold text-base truncate">{extResult.topicTitle || 'Topic Lectures'}</h3>
                   <p class="text-[#aaaaaa] text-xs mt-0.5">{extResult.topicLectures.length} lectures</p>
                 </div>
+                <button
+                  id="ptube-save-topic-btn"
+                  type="button"
+                  data-topic-id={String(extResult.topicId || video.id)}
+                  data-topic-title={extResult.topicTitle || 'Topic Lectures'}
+                  data-topic-items={JSON.stringify(
+                    extResult.topicLectures.map((l: any) => ({
+                      id: `l:${l.id}`,
+                      title: l.title || 'Lecture',
+                      thumbnail: l.thumbnail || '',
+                      duration: l.duration || '',
+                      href: `/watch?l=${encodeURIComponent(l.id)}`,
+                      channelName: 'Pixovia Learn',
+                    }))
+                  )}
+                  class="px-3 py-1.5 rounded-full bg-[#181818] hover:bg-[#333] border border-[#3f3f3f] text-xs font-semibold text-white shrink-0 cursor-pointer transition-colors"
+                >
+                  + Save Topic
+                </button>
               </div>
               <div class="flex flex-col max-h-[420px] overflow-y-auto py-2">
                 {extResult.topicLectures.map((lec: any, idx: number) => {
@@ -557,26 +676,62 @@ const fileSizeLabel = video?.fileSize
 
           {extResult?.mode === 'tv' && (
             <div class="flex flex-col mb-4 bg-[#212121] border border-[#3f3f3f] rounded-xl overflow-hidden">
-              <div class="p-4 border-b border-[#3f3f3f] bg-[#272727] flex items-center justify-between gap-2">
-                <h3 class="text-white font-bold text-base truncate">{video.showTitle || 'Episodes'}</h3>
+              <div class="p-4 border-b border-[#3f3f3f] bg-[#272727] flex items-center justify-between gap-3">
+                <div class="min-w-0">
+                  <h3 class="text-white font-bold text-base truncate">{video.showTitle || 'Episodes'}</h3>
+                  <p class="text-[#aaaaaa] text-xs mt-0.5">
+                    Season {extResult.seasonNum || 1} • {(extResult.episodes || []).length} episodes
+                  </p>
+                </div>
                 {extResult.seasons && extResult.seasons.length > 0 && (
-                  <select
-                    id="ptube-tv-season-select"
-                    data-tv-id={tvId}
-                    class="bg-[#181818] text-white text-xs px-2.5 py-1.5 rounded-lg border border-[#3f3f3f] outline-none cursor-pointer"
-                  >
-                    {extResult.seasons.map((sn: any) => (
-                      <option value={sn.season_number} selected={Number(sn.season_number) === Number(extResult?.seasonNum)}>
-                        Season {sn.season_number}
-                      </option>
-                    ))}
-                  </select>
+                  <div class="flex items-center gap-2 shrink-0">
+                    <button
+                      id="ptube-save-series-btn"
+                      type="button"
+                      data-series-id={`tv_${tvId}_s${extResult.seasonNum || 1}`}
+                      data-series-title={`${video.showTitle || 'Series'} (Season ${extResult.seasonNum || 1})`}
+                      data-series-items={JSON.stringify(
+                        (extResult.episodes || []).map((ep: any) => {
+                          const epNum = Number(ep.episode_number);
+                          return {
+                            id: `tv:${tvId}:${extResult.seasonNum || 1}:${epNum}`,
+                            title: `${video.showTitle || 'TV'} • S${extResult.seasonNum || 1} E${epNum} - ${ep.name || `Episode ${epNum}`}`,
+                            thumbnail: ep.still_path ? `https://image.tmdb.org/t/p/w300${ep.still_path}` : video.thumbnail || '',
+                            duration: ep.runtime ? Number(ep.runtime) * 60 : '',
+                            href: `/watch?tv=${encodeURIComponent(tvId)}&s=${extResult.seasonNum || 1}&e=${epNum}`,
+                            channelName: 'TMDB',
+                          };
+                        })
+                      )}
+                      class="px-3 py-1.5 rounded-full bg-[#181818] hover:bg-[#333] border border-[#3f3f3f] text-xs font-semibold text-white cursor-pointer transition-colors"
+                    >
+                      + Save
+                    </button>
+                    <div class="relative shrink-0">
+                      <select
+                        id="ptube-tv-season-select"
+                        data-tv-id={tvId}
+                        class="appearance-none bg-[#181818] hover:bg-[#303030] text-white text-xs font-semibold pl-3.5 pr-8 py-1.5 rounded-full border border-[#3f3f3f] outline-none cursor-pointer transition-colors"
+                      >
+                        {extResult.seasons.map((sn: any) => (
+                          <option value={sn.season_number} selected={Number(sn.season_number) === Number(extResult?.seasonNum)}>
+                            Season {sn.season_number}
+                          </option>
+                        ))}
+                      </select>
+                      <svg class="w-3.5 h-3.5 text-gray-400 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+                    </div>
+                  </div>
                 )}
               </div>
               <div class="flex flex-col max-h-[420px] overflow-y-auto py-2">
                 {(extResult.episodes || []).map((ep: any) => {
                   const epNum = Number(ep.episode_number);
                   const isCur = epNum === Number(extResult?.episodeNum);
+                  const epThumb = ep.still_path
+                    ? `https://image.tmdb.org/t/p/w300${ep.still_path}`
+                    : video.thumbnail || '';
+                  const epDur = ep.runtime ? fmtDur(Number(ep.runtime) * 60) : '';
                   return (
                     <a
                       href={`/watch?tv=${encodeURIComponent(tvId)}&s=${extResult?.seasonNum || 1}&e=${epNum}`}
@@ -585,15 +740,23 @@ const fileSizeLabel = video?.fileSize
                       <div class="text-white text-xs w-5 flex items-center justify-center shrink-0 font-semibold">
                         {isCur ? '▶' : epNum}
                       </div>
-                      <div class="w-[100px] aspect-video rounded overflow-hidden shrink-0 bg-[#272727]">
-                        {ep.still_path && (
-                          <img src={`https://image.tmdb.org/t/p/w300${ep.still_path}`} alt="" class="w-full h-full object-cover" loading="lazy" />
+                      <div class="w-[100px] aspect-video rounded overflow-hidden shrink-0 bg-[#272727] relative">
+                        {epThumb && (
+                          <img src={epThumb} alt={ep.name || `Episode ${epNum}`} class="w-full h-full object-cover" loading="lazy" />
+                        )}
+                        {epDur && (
+                          <span class="absolute bottom-1 right-1 bg-black/85 text-white text-[10px] font-medium px-1 rounded">
+                            {epDur}
+                          </span>
                         )}
                       </div>
                       <div class="flex flex-col min-w-0 justify-center">
                         <h4 class={`text-sm font-medium line-clamp-2 leading-snug ${isCur ? 'text-blue-400' : 'text-white'}`}>
                           {ep.name || `Episode ${epNum}`}
                         </h4>
+                        <span class="text-[#aaaaaa] text-xs truncate mt-0.5">
+                          S{extResult?.seasonNum || 1} E{epNum}{ep.air_date ? ` • ${ep.air_date}` : ''}
+                        </span>
                       </div>
                     </a>
                   );
@@ -773,6 +936,58 @@ const fileSizeLabel = video?.fileSize
         </div>
       </div>
 
+      <!-- TMDB Movie/TV Download Modal -->
+      {(extResult?.mode === 'movie' || extResult?.mode === 'tv') && (
+        <div
+          id="ptube-tmdb-download-modal"
+          data-media-type={extResult.mode}
+          data-tmdb-id={movieId || tvId}
+          data-season={String(seasonParam)}
+          data-episode={String(epParam)}
+          class="hidden fixed inset-0 z-[210] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
+        >
+          <div class="bg-[#181818] rounded-2xl shadow-2xl border border-[#323232] w-full max-w-2xl overflow-hidden flex flex-col max-h-[88vh]">
+            <div class="flex items-center justify-between px-5 py-4 border-b border-[#2c2c2c] bg-[#212121]">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <div class="w-8 h-8 rounded-lg bg-blue-600/20 flex items-center justify-center text-blue-400 shrink-0">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                </div>
+                <div class="min-w-0">
+                  <h3 class="font-bold text-white text-sm sm:text-base">Download Links</h3>
+                  <p class="text-xs text-gray-400 truncate">
+                    {video.title}{extResult.mode === 'tv' ? ` • S${seasonParam} E${epParam}` : ''}
+                  </p>
+                </div>
+              </div>
+              <button id="ptube-tmdb-dl-close" type="button" class="text-gray-400 hover:text-white p-1.5 cursor-pointer text-lg leading-none">✕</button>
+            </div>
+
+            <div class="px-5 py-3.5 border-b border-[#262626] bg-[#141414]">
+              <div class="flex items-center justify-between text-xs mb-2">
+                <div class="flex items-center gap-2 text-gray-300">
+                  <span id="ptube-tmdb-dl-spinner" class="w-3.5 h-3.5 rounded-full border-2 border-blue-500 border-t-transparent animate-spin"></span>
+                  <span id="ptube-tmdb-dl-status">Preparing sources...</span>
+                </div>
+                <span id="ptube-tmdb-dl-progress-text" class="text-gray-400 font-mono">0 / 8</span>
+              </div>
+              <div class="w-full h-1.5 bg-[#262626] rounded-full overflow-hidden mb-2.5">
+                <div id="ptube-tmdb-dl-progress-bar" class="h-full bg-blue-600 transition-all duration-300" style="width: 0%"></div>
+              </div>
+              <div id="ptube-tmdb-dl-badges" class="flex flex-wrap gap-1.5"></div>
+            </div>
+
+            <div id="ptube-tmdb-dl-toolbar" class="hidden px-5 py-2.5 border-b border-[#262626] bg-[#181818] flex items-center justify-between gap-2 flex-wrap">
+              <div id="ptube-tmdb-dl-quality-filters" class="flex items-center gap-1.5 flex-wrap"></div>
+              <span class="text-xs text-gray-400"><span id="ptube-tmdb-dl-count" class="text-white font-semibold">0</span> links</span>
+            </div>
+
+            <div id="ptube-tmdb-dl-results" class="p-4 overflow-y-auto space-y-2.5 flex-1 min-h-[180px]">
+              <div class="text-center text-gray-400 text-sm py-8">Scanning download sources...</div>
+            </div>
+          </div>
+        </div>
+      )}
+
       <!-- Save to Playlist Modal -->
       <div id="ptube-save-modal" class="hidden fixed inset-0 z-[200] flex items-center justify-center bg-black/60 backdrop-blur-sm">
         <div class="bg-[#212121] p-6 rounded-xl w-[90%] max-w-sm shadow-2xl border border-[#383838] flex flex-col max-h-[80vh]">
@@ -819,9 +1034,7 @@ const fileSizeLabel = video?.fileSize
                 ))}
               </div>
             )}
-            <div class="bg-[#272727] p-3 rounded-xl text-white text-sm whitespace-pre-wrap">
-              {video.description || 'No description available for this video.'}
-            </div>
+            <div class="bg-[#272727] p-3 rounded-xl text-white text-sm whitespace-pre-wrap" set:html={descriptionHtml}></div>
           </div>
         </div>
       </div>
@@ -1555,10 +1768,23 @@ const fileSizeLabel = video?.fileSize
       });
     }
 
-    // Share button
+    // Share button (native device share menu with clipboard fallback)
     const shareBtn = document.getElementById('ptube-share-btn');
     const shareLabel = document.getElementById('ptube-share-label');
     shareBtn?.addEventListener('click', async () => {
+      const shareData = {
+        title: document.title || 'PTube',
+        text: document.querySelector('h1')?.textContent?.trim() || 'Watch on PTube',
+        url: window.location.href,
+      };
+      if (navigator.share) {
+        try {
+          await navigator.share(shareData);
+          return;
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+        }
+      }
       try {
         await navigator.clipboard.writeText(window.location.href);
         if (shareLabel) {
@@ -1590,13 +1816,32 @@ const fileSizeLabel = video?.fileSize
     // Save to playlist modal
     const saveModal = document.getElementById('ptube-save-modal');
     const saveList = document.getElementById('ptube-save-list');
+    function getPlIds(pl) {
+      if (Array.isArray(pl?.videoIds)) return pl.videoIds;
+      if (Array.isArray(pl?.items)) return pl.items;
+      return [];
+    }
+    function ensureMetaSaved(prefs) {
+      if (!saveKey || saveKey === videoId) return;
+      prefs.savedMeta = prefs.savedMeta && typeof prefs.savedMeta === 'object' ? prefs.savedMeta : {};
+      prefs.savedMeta[saveKey] = {
+        id: saveKey,
+        title: videoTitle || 'Saved Video',
+        thumbnail: videoThumb || '',
+        href: window.location.pathname + window.location.search,
+        channelName: document.querySelector('#ptube-sub-btn')?.closest('div')?.previousElementSibling?.querySelector('a, span')?.textContent?.trim() || 'PTube',
+      };
+    }
     function renderPlaylists() {
       if (!saveList) return;
       try {
         const prefs = JSON.parse(localStorage.getItem('ptube_user_prefs') || '{}');
-        const pls = Array.isArray(prefs.localPlaylists) ? prefs.localPlaylists : [{ id: 'watch_later', name: 'Watch later', items: [] }];
+        const pls = Array.isArray(prefs.localPlaylists) && prefs.localPlaylists.length > 0
+          ? prefs.localPlaylists
+          : [{ id: 'watch_later', name: 'Watch later', videoIds: [], isSystem: true }];
         saveList.innerHTML = pls.map((pl) => {
-          const checked = Array.isArray(pl.items) && pl.items.includes(saveKey);
+          const ids = getPlIds(pl);
+          const checked = ids.includes(saveKey);
           return `
             <label class="flex items-center gap-3 cursor-pointer">
               <input type="checkbox" data-pl-id="${pl.id}" ${checked ? 'checked' : ''} class="w-4 h-4 accent-blue-500" />
@@ -1608,13 +1853,19 @@ const fileSizeLabel = video?.fileSize
           cb.addEventListener('change', () => {
             const plId = cb.getAttribute('data-pl-id');
             const p = JSON.parse(localStorage.getItem('ptube_user_prefs') || '{}');
-            const arr = Array.isArray(p.localPlaylists) ? p.localPlaylists : [{ id: 'watch_later', name: 'Watch later', items: [] }];
+            const arr = Array.isArray(p.localPlaylists) && p.localPlaylists.length > 0
+              ? p.localPlaylists
+              : [{ id: 'watch_later', name: 'Watch later', videoIds: [], isSystem: true }];
             const target = arr.find((x) => x.id === plId);
             if (target) {
-              target.items = Array.isArray(target.items) ? target.items : [];
-              if (target.items.includes(saveKey)) target.items = target.items.filter((x) => x !== saveKey);
-              else target.items.push(saveKey);
+              const ids = getPlIds(target).slice();
+              const idx = ids.indexOf(saveKey);
+              if (idx >= 0) ids.splice(idx, 1);
+              else ids.push(saveKey);
+              target.videoIds = ids;
+              delete target.items;
             }
+            ensureMetaSaved(p);
             p.localPlaylists = arr;
             localStorage.setItem('ptube_user_prefs', JSON.stringify(p));
           });
@@ -1632,14 +1883,64 @@ const fileSizeLabel = video?.fileSize
       if (!name) return;
       try {
         const p = JSON.parse(localStorage.getItem('ptube_user_prefs') || '{}');
-        const arr = Array.isArray(p.localPlaylists) ? p.localPlaylists : [{ id: 'watch_later', name: 'Watch later', items: [] }];
-        arr.push({ id: `pl_${Date.now()}`, name, items: [saveKey] });
+        const arr = Array.isArray(p.localPlaylists) && p.localPlaylists.length > 0
+          ? p.localPlaylists
+          : [{ id: 'watch_later', name: 'Watch later', videoIds: [], isSystem: true }];
+        arr.push({ id: `pl_${Date.now()}`, name, videoIds: [saveKey], isSystem: false });
+        ensureMetaSaved(p);
         p.localPlaylists = arr;
         localStorage.setItem('ptube_user_prefs', JSON.stringify(p));
         if (inp) inp.value = '';
         renderPlaylists();
       } catch {}
     });
+
+    function setupCollectionSaveBtn(btnId, idAttr, titleAttr, itemsAttr, defaultLabel, savedLabel) {
+      const btn = document.getElementById(btnId);
+      if (!btn) return;
+      const colId = btn.getAttribute(idAttr) || '';
+      const colTitle = btn.getAttribute(titleAttr) || 'Playlist';
+      let colItems = [];
+      try { colItems = JSON.parse(btn.getAttribute(itemsAttr) || '[]'); } catch {}
+
+      function syncBtn() {
+        try {
+          const p = JSON.parse(localStorage.getItem('ptube_user_prefs') || '{}');
+          const arr = Array.isArray(p.localPlaylists) ? p.localPlaylists : [];
+          const exists = arr.some((x) => x.id === colId);
+          btn.textContent = exists ? savedLabel : defaultLabel;
+          btn.className = exists
+            ? 'px-3 py-1.5 rounded-full bg-white text-black text-xs font-semibold shrink-0 cursor-pointer transition-colors'
+            : 'px-3 py-1.5 rounded-full bg-[#181818] hover:bg-[#333] border border-[#3f3f3f] text-xs font-semibold text-white shrink-0 cursor-pointer transition-colors';
+        } catch {}
+      }
+      syncBtn();
+
+      btn.addEventListener('click', () => {
+        try {
+          const p = JSON.parse(localStorage.getItem('ptube_user_prefs') || '{}');
+          const arr = Array.isArray(p.localPlaylists) ? p.localPlaylists : [];
+          const idx = arr.findIndex((x) => x.id === colId);
+          if (idx >= 0) {
+            arr.splice(idx, 1);
+          } else {
+            p.savedMeta = p.savedMeta && typeof p.savedMeta === 'object' ? p.savedMeta : {};
+            const ids = [];
+            for (const it of colItems) {
+              if (!it?.id) continue;
+              ids.push(it.id);
+              p.savedMeta[it.id] = it;
+            }
+            arr.push({ id: colId, name: colTitle, videoIds: ids, isSystem: false });
+          }
+          p.localPlaylists = arr;
+          localStorage.setItem('ptube_user_prefs', JSON.stringify(p));
+          syncBtn();
+        } catch {}
+      });
+    }
+    setupCollectionSaveBtn('ptube-save-topic-btn', 'data-topic-id', 'data-topic-title', 'data-topic-items', '+ Save Topic', 'Saved Topic');
+    setupCollectionSaveBtn('ptube-save-series-btn', 'data-series-id', 'data-series-title', 'data-series-items', '+ Save', 'Saved');
 
     // TV Season selector navigation
     const tvSeasonSel = document.getElementById('ptube-tv-season-select');
@@ -1658,5 +1959,269 @@ const fileSizeLabel = video?.fileSize
     attModal?.addEventListener('click', (e) => {
       if (e.target === attModal) attModal.classList.add('hidden');
     });
+  </script>
+
+  <script>
+    const tmdbDlBtn = document.getElementById('ptube-tmdb-download-btn');
+    const tmdbDlModal = document.getElementById('ptube-tmdb-download-modal');
+    if (tmdbDlBtn && tmdbDlModal) {
+      const mediaType = tmdbDlModal.getAttribute('data-media-type') || 'movie';
+      const tmdbId = tmdbDlModal.getAttribute('data-tmdb-id') || '';
+      const season = tmdbDlModal.getAttribute('data-season') || '1';
+      const episode = tmdbDlModal.getAttribute('data-episode') || '1';
+
+      const closeBtn = document.getElementById('ptube-tmdb-dl-close');
+      const statusEl = document.getElementById('ptube-tmdb-dl-status');
+      const spinnerEl = document.getElementById('ptube-tmdb-dl-spinner');
+      const progressTextEl = document.getElementById('ptube-tmdb-dl-progress-text');
+      const progressBarEl = document.getElementById('ptube-tmdb-dl-progress-bar');
+      const badgesEl = document.getElementById('ptube-tmdb-dl-badges');
+      const toolbarEl = document.getElementById('ptube-tmdb-dl-toolbar');
+      const filtersEl = document.getElementById('ptube-tmdb-dl-quality-filters');
+      const countEl = document.getElementById('ptube-tmdb-dl-count');
+      const resultsEl = document.getElementById('ptube-tmdb-dl-results');
+
+      const PLATFORMS = ['4khdhub', 'uhdmovies', 'moviesmod', 'dahmer', 'dvdplay', 'hdhub4u', 'wing.st', 'streamflix'];
+      let allStreams: any[] = [];
+      let selectedQuality = 'All';
+      let hasStarted = false;
+      let controller: AbortController | null = null;
+
+      function esc(t: string) {
+        return String(t || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#039;');
+      }
+
+      function fmtQ(q: any) {
+        if (!q) return 'HD';
+        const s = String(q).trim().toLowerCase();
+        if (s.includes('4k') || s.includes('2160')) return '4K';
+        if (s.includes('1080')) return '1080p';
+        if (s.includes('720')) return '720p';
+        if (s.includes('480')) return '480p';
+        return String(q);
+      }
+
+      function renderFilters() {
+        if (!filtersEl) return;
+        const set = new Set<string>();
+        allStreams.forEach((s) => {
+          const q = fmtQ(s.quality);
+          if (q) set.add(q);
+        });
+        const opts = ['All', ...Array.from(set)];
+        if (!opts.includes(selectedQuality)) selectedQuality = 'All';
+        filtersEl.innerHTML = opts
+          .map((opt) => {
+            const active = opt === selectedQuality;
+            return `<button type="button" data-tmdb-q="${esc(opt)}" class="px-3 py-1 rounded-full text-xs cursor-pointer transition-colors ${
+              active ? 'bg-white text-black font-semibold' : 'bg-[#262626] text-gray-300 hover:bg-[#333]'
+            }">${esc(opt)}</button>`;
+          })
+          .join('');
+        filtersEl.querySelectorAll('[data-tmdb-q]').forEach((b) => {
+          b.addEventListener('click', () => {
+            selectedQuality = b.getAttribute('data-tmdb-q') || 'All';
+            renderFilters();
+            renderLinks();
+          });
+        });
+      }
+
+      function renderLinks() {
+        if (!resultsEl) return;
+        const filtered =
+          selectedQuality === 'All'
+            ? allStreams
+            : allStreams.filter((s) => fmtQ(s.quality) === selectedQuality);
+        if (countEl) countEl.textContent = String(filtered.length);
+
+        if (filtered.length === 0) {
+          if (allStreams.length > 0) {
+            resultsEl.innerHTML = `<div class="text-center text-gray-400 text-sm py-8">No links match ${esc(selectedQuality)}.</div>`;
+          }
+          return;
+        }
+
+        resultsEl.innerHTML = filtered
+          .map((s) => {
+            const name = s.name || 'CinemaOS';
+            const q = fmtQ(s.quality);
+            const size = s.size || '';
+            const title = s.title || s.name || '';
+            const url = s.url || '#';
+            const isDirect = s.type === 'direct';
+            return `
+              <div class="bg-[#121318] hover:bg-[#1a1c24] border border-[#262834] rounded-xl p-3.5 flex items-center justify-between gap-3">
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center gap-2 text-sm font-bold text-white flex-wrap">
+                    <span>${esc(name)}</span>
+                    <span class="text-gray-500 text-xs font-normal">•</span>
+                    <span class="text-gray-300 font-semibold text-xs">${esc(q)}</span>
+                    ${size ? `<span class="text-gray-500 text-xs font-normal">•</span><span class="text-gray-400 text-xs font-normal">${esc(size)}</span>` : ''}
+                    ${isDirect ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">Direct</span>` : ''}
+                  </div>
+                  ${title ? `<div class="text-xs text-gray-400 truncate mt-1" title="${esc(title)}">${esc(title)}</div>` : ''}
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  <button type="button" data-tmdb-copy="${esc(url)}" class="px-3 py-1.5 rounded-lg bg-[#272727] hover:bg-[#383838] text-xs font-medium text-gray-200 cursor-pointer">
+                    Copy
+                  </button>
+                  <a href="${esc(url)}" target="_blank" rel="noopener noreferrer" download class="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs font-semibold text-white">
+                    Download
+                  </a>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+
+        resultsEl.querySelectorAll('[data-tmdb-copy]').forEach((b) => {
+          b.addEventListener('click', async () => {
+            const u = b.getAttribute('data-tmdb-copy') || '';
+            try {
+              await navigator.clipboard.writeText(u);
+              b.textContent = 'Copied!';
+              setTimeout(() => {
+                b.textContent = 'Copy';
+              }, 1800);
+            } catch {}
+          });
+        });
+      }
+
+      async function fetchPlatform(platform: string, signal: AbortSignal): Promise<any[]> {
+        if (platform === 'wing.st') {
+          const wingUrl =
+            mediaType === 'tv'
+              ? `https://downloads.wing.st/tv/${encodeURIComponent(tmdbId)}/${encodeURIComponent(season)}/${encodeURIComponent(episode)}`
+              : `https://downloads.wing.st/movie/${encodeURIComponent(tmdbId)}`;
+          return [
+            {
+              name: 'Wing.st',
+              quality: 'Multi',
+              title: `Open Wing.st Downloads (${mediaType === 'tv' ? `S${season} E${episode}` : 'Movie'})`,
+              url: wingUrl,
+              type: 'page',
+            },
+          ];
+        }
+
+        const targetUrl =
+          mediaType === 'tv'
+            ? `https://cinemaos.tech/api/${platform}?type=tv&tmdbId=${encodeURIComponent(tmdbId)}&season=${encodeURIComponent(season)}&episode=${encodeURIComponent(episode)}`
+            : `https://cinemaos.tech/api/${platform}?type=movie&tmdbId=${encodeURIComponent(tmdbId)}`;
+
+        const proxies = [
+          `https://proxy.pixovia2.workers.dev/?url=${encodeURIComponent(targetUrl)}`,
+          `https://proxy.pixovia3.workers.dev/?url=${encodeURIComponent(targetUrl)}`,
+        ];
+
+        for (const pUrl of proxies) {
+          try {
+            const res = await fetch(pUrl, { signal, headers: { Accept: 'application/json' } });
+            if (res.ok) {
+              const text = await res.text();
+              if (text.trim().startsWith('{')) {
+                const data = JSON.parse(text);
+                if (Array.isArray(data?.streams)) return data.streams;
+              }
+            }
+          } catch (err: any) {
+            if (err?.name === 'AbortError') throw err;
+          }
+        }
+        return [];
+      }
+
+      async function startScan() {
+        if (hasStarted || !tmdbId) return;
+        hasStarted = true;
+        allStreams = [];
+        controller = new AbortController();
+        const signal = controller.signal;
+
+        if (badgesEl) {
+          badgesEl.innerHTML = PLATFORMS.map(
+            (p) =>
+              `<span id="ptube-dl-badge-${p}" class="px-2 py-0.5 rounded text-[11px] font-medium bg-[#222] text-gray-500 border border-[#303030]">${p}</span>`
+          ).join('');
+        }
+
+        let completed = 0;
+        for (let i = 0; i < PLATFORMS.length; i++) {
+          if (signal.aborted) break;
+          const p = PLATFORMS[i];
+          if (statusEl) statusEl.textContent = `Checking ${p}...`;
+          const badge = document.getElementById(`ptube-dl-badge-${p}`);
+          if (badge) {
+            badge.className =
+              'px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-500/20 text-blue-300 border border-blue-500/40 animate-pulse';
+          }
+
+          try {
+            const streams = await fetchPlatform(p, signal);
+            completed++;
+            const pct = Math.round((completed / PLATFORMS.length) * 100);
+            if (progressBarEl) progressBarEl.style.width = `${pct}%`;
+            if (progressTextEl) progressTextEl.textContent = `${completed} / ${PLATFORMS.length}`;
+
+            if (badge) {
+              if (streams.length > 0) {
+                badge.className =
+                  'px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
+                badge.textContent = `${p} (${streams.length})`;
+              } else {
+                badge.className =
+                  'px-2 py-0.5 rounded text-[11px] font-normal bg-[#1e1e1e] text-gray-500 border border-[#2c2c2c]';
+                badge.textContent = `${p} (0)`;
+              }
+            }
+
+            if (streams.length > 0) {
+              streams.forEach((s) => {
+                if (!s.name) s.name = p;
+              });
+              allStreams = allStreams.concat(streams);
+              toolbarEl?.classList.remove('hidden');
+              renderFilters();
+              renderLinks();
+            }
+          } catch (err: any) {
+            if (err?.name === 'AbortError') return;
+            completed++;
+            if (progressBarEl) progressBarEl.style.width = `${Math.round((completed / PLATFORMS.length) * 100)}%`;
+            if (progressTextEl) progressTextEl.textContent = `${completed} / ${PLATFORMS.length}`;
+            if (badge) {
+              badge.className =
+                'px-2 py-0.5 rounded text-[11px] font-normal bg-red-500/10 text-red-400 border border-red-500/20';
+              badge.textContent = `${p} (err)`;
+            }
+          }
+        }
+
+        spinnerEl?.classList.add('hidden');
+        if (progressBarEl) progressBarEl.style.width = '100%';
+        if (statusEl) statusEl.textContent = `Scan complete • Found ${allStreams.length} links total`;
+        if (allStreams.length === 0 && resultsEl) {
+          resultsEl.innerHTML = `<div class="text-center text-gray-400 text-sm py-8">No download links found for this title.</div>`;
+        }
+      }
+
+      tmdbDlBtn.addEventListener('click', () => {
+        tmdbDlModal.classList.remove('hidden');
+        startScan();
+      });
+      closeBtn?.addEventListener('click', () => {
+        tmdbDlModal.classList.add('hidden');
+      });
+      tmdbDlModal.addEventListener('click', (e) => {
+        if (e.target === tmdbDlModal) tmdbDlModal.classList.add('hidden');
+      });
+    }
   </script>
 </PTubeLayout>

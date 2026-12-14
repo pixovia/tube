@@ -5,23 +5,36 @@ import Sidebar from '../components/Sidebar.astro';
 import MobileBottomNav from '../components/MobileBottomNav.astro';
 import { getAgeFromRequest, getPTubeEnv } from '../lib/ptubeServer';
 
+export interface BreadcrumbItem {
+  name: string;
+  path: string;
+}
+
 interface Props {
   title?: string;
   description?: string;
   keywords?: string;
   ogImage?: string;
+  ogType?: string;
+  robots?: string;
   canonicalPath?: string;
+  breadcrumbs?: BreadcrumbItem[];
+  extraJsonLd?: Record<string, any> | Record<string, any>[] | null;
   searchQuery?: string;
   hideSidebar?: boolean;
   hideMobileTopbar?: boolean;
 }
 
 const {
-  title = 'PTube - Watch Videos, Shorts & Live Streams',
-  description = 'Watch and share videos, shortz, and live streams on Pixovia PTube.',
-  keywords = 'PTube, Pixovia, Videos, Shortz, Live Streams, Video Sharing',
+  title = 'PTube - Watch Videos, Shortz & Live Streams',
+  description = 'Watch, discover, and share videos, shortz, and live streams on Pixovia PTube.',
+  keywords = 'PTube, Pixovia, Videos, Shortz, Live Streams, Video Sharing, Playlists',
   ogImage = '/favicon.svg',
+  ogType = 'website',
+  robots = 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
   canonicalPath = Astro.url.pathname,
+  breadcrumbs,
+  extraJsonLd = null,
   searchQuery = '',
   hideSidebar = false,
   hideMobileTopbar = false,
@@ -30,8 +43,71 @@ const {
 const env = getPTubeEnv(Astro.locals);
 const currentAge = getAgeFromRequest(Astro.request);
 const origin = Astro.url.origin.replace(/\/$/, '');
-const canonicalUrl = `${origin}${canonicalPath}`;
+const cleanCanonicalPath = canonicalPath.startsWith('/') ? canonicalPath : `/${canonicalPath}`;
+const canonicalUrl = `${origin}${cleanCanonicalPath}`;
 const resolvedOgImage = ogImage.startsWith('http') ? ogImage : `${origin}${ogImage}`;
+
+const defaultBreadcrumbs: BreadcrumbItem[] = [{ name: 'Home', path: '/' }];
+const pathOnly = cleanCanonicalPath.split('?')[0];
+if (pathOnly && pathOnly !== '/') {
+  const parts = pathOnly.split('/').filter(Boolean);
+  let acc = '';
+  for (const part of parts) {
+    acc += `/${part}`;
+    defaultBreadcrumbs.push({
+      name: decodeURIComponent(part).replace(/[-_]/g, ' '),
+      path: acc,
+    });
+  }
+}
+const finalBreadcrumbs = breadcrumbs && breadcrumbs.length > 0 ? breadcrumbs : defaultBreadcrumbs;
+
+const graph: any[] = [
+  {
+    '@type': 'WebSite',
+    '@id': `${origin}/#website`,
+    name: 'PTube',
+    url: origin,
+    potentialAction: {
+      '@type': 'SearchAction',
+      target: `${origin}/results?search_query={search_term_string}`,
+      'query-input': 'required name=search_term_string',
+    },
+  },
+  {
+    '@type': 'Organization',
+    '@id': `${origin}/#organization`,
+    name: 'Pixovia LLC',
+    url: origin,
+    logo: {
+      '@type': 'ImageObject',
+      url: `${origin}/favicon.svg`,
+    },
+  },
+  {
+    '@type': 'BreadcrumbList',
+    itemListElement: finalBreadcrumbs.map((b, i) => ({
+      '@type': 'ListItem',
+      position: i + 1,
+      name: b.name,
+      item: b.path.startsWith('http') ? b.path : `${origin}${b.path.startsWith('/') ? b.path : `/${b.path}`}`,
+    })),
+  },
+];
+
+if (extraJsonLd) {
+  if (Array.isArray(extraJsonLd)) {
+    graph.push(...extraJsonLd);
+  } else {
+    graph.push(extraJsonLd);
+  }
+}
+
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@graph': graph,
+};
+
 const clientEnv = {
   apiUrl: env.apiUrl,
   supabaseUrl: env.supabaseUrl,
@@ -44,23 +120,42 @@ const clientEnv = {
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{title}</title>
+
+    <meta name="application-name" content="PTube" />
+    <meta name="apple-mobile-web-app-title" content="PTube" />
+    <meta name="theme-color" content="#0f0f0f" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+
+    <meta name="title" content={title} />
     <meta name="description" content={description} />
     <meta name="keywords" content={keywords} />
+    <meta name="author" content="Pixovia LLC" />
+    <meta name="publisher" content="Pixovia LLC" />
+    <meta name="robots" content={robots} />
     <link rel="canonical" href={canonicalUrl} />
+    <link rel="shortcut icon" href="/favicon.svg" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/favicon.svg" />
+    <meta name="msapplication-TileImage" content="/favicon.svg" />
 
     <meta property="og:site_name" content="PTube" />
-    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:type" content={ogType} />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonicalUrl} />
     <meta property="og:image" content={resolvedOgImage} />
+    <meta property="og:image:secure_url" content={resolvedOgImage} />
+    <meta property="og:image:alt" content={title} />
 
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:url" content={canonicalUrl} />
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={resolvedOgImage} />
+    <meta name="twitter:image:alt" content={title} />
 
+    <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
     <script is:inline define:vars={{ clientEnv }}>
       window.__PTUBE_ENV__ = clientEnv;
     </script>

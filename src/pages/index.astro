@@ -17,8 +17,17 @@ const filterTags = [
 ];
 ---
 <PTubeLayout
-  title="PTube - Watch Videos, Shorts & Live Streams"
-  description="Discover trending videos, shorts, and live streams on PTube."
+  title="PTube - Watch Videos, Shortz & Live Streams"
+  description="Discover trending videos, shortz, playlists, and live streams on Pixovia PTube."
+  keywords="PTube, Pixovia, Watch Videos, Shortz, Live Streams, Playlists, Video Sharing"
+  canonicalPath="/"
+  breadcrumbs={[{ name: 'Home', path: '/' }]}
+  extraJsonLd={{
+    '@type': 'CollectionPage',
+    name: 'PTube Home',
+    description: 'Discover trending videos, shortz, playlists, and live streams on Pixovia PTube.',
+    url: `${Astro.url.origin.replace(/\/$/, '')}/`,
+  }}
 >
   <div id="ptube-home-root" data-active-tag={activeTag} data-page={page} class="px-4 md:px-6 pb-20">
     <!-- Loading State -->

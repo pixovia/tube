@@ -28,8 +28,31 @@ const channelName = channel?.name || 'Pixovia User';
 const channelAvatar =
   channel?.image ||
   `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(channelName)}`;
+const channelDesc = `Watch ${videos.length} videos, ${shorts.length} shortz, and ${playlists.length} playlists from ${channelName} on Pixovia PTube.`;
+const channelCanonical = `/user/${encodeURIComponent(userId)}`;
+const channelOrigin = Astro.url.origin.replace(/\/$/, '');
 ---
-<PTubeLayout title={`${channelName} - PTube`} description={`Watch videos from ${channelName} on PTube.`}>
+<PTubeLayout
+  title={`${channelName} - PTube`}
+  description={channelDesc}
+  keywords={`${channelName}, Channel, Videos, Shortz, Playlists, PTube, Pixovia`}
+  ogImage={channelAvatar}
+  ogType="profile"
+  canonicalPath={channelCanonical}
+  breadcrumbs={[
+    { name: 'Home', path: '/' },
+    { name: channelName, path: channelCanonical },
+  ]}
+  extraJsonLd={{
+    '@type': 'ProfilePage',
+    mainEntity: {
+      '@type': 'Person',
+      name: channelName,
+      image: channelAvatar,
+      url: `${channelOrigin}${channelCanonical}`,
+    },
+  }}
+>
   {channel ? (
     <div
       id="ptube-channel-page"

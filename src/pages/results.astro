@@ -132,7 +132,18 @@ const totalResults =
 ---
 <PTubeLayout
   title={query ? `${query} - Search - PTube` : 'Search - PTube'}
-  description={`Search results for ${query} on PTube.`}
+  description={query ? `Search results for "${query}" across videos, shortz, lectures, movies, and live streams on PTube.` : 'Search videos, shortz, lectures, movies, and live streams on PTube.'}
+  keywords={query ? `${query}, PTube Search, Videos, Shortz, Pixovia` : 'PTube Search, Videos, Shortz, Pixovia'}
+  canonicalPath={query ? `/results?search_query=${encodeURIComponent(query)}` : '/results'}
+  breadcrumbs={[
+    { name: 'Home', path: '/' },
+    { name: query ? `Search: ${query}` : 'Search', path: query ? `/results?search_query=${encodeURIComponent(query)}` : '/results' },
+  ]}
+  extraJsonLd={{
+    '@type': 'SearchResultsPage',
+    name: query ? `Search results for ${query}` : 'Search PTube',
+    url: `${Astro.url.origin.replace(/\/$/, '')}${query ? `/results?search_query=${encodeURIComponent(query)}` : '/results'}`,
+  }}
   searchQuery={query}
   hideMobileTopbar={true}
 >
